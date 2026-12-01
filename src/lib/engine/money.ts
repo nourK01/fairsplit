@@ -66,6 +66,16 @@ export function formatMoney(minor: bigint, currency: Currency): string {
   return currency === "USD" ? `${sign}$${body}` : `${sign}${body} LBP`;
 }
 
+/** Plain decimal for an input field: USD 1850n → "18.50", LBP 1350000n → "1350000". */
+export function toDecimalString(minor: bigint, currency: Currency): string {
+  const scale = CURRENCY_SCALE[currency];
+  const neg = minor < 0n;
+  const a = abs(minor);
+  if (scale === 0) return `${neg ? "-" : ""}${a}`;
+  const factor = 10n ** BigInt(scale);
+  return `${neg ? "-" : ""}${a / factor}.${(a % factor).toString().padStart(scale, "0")}`;
+}
+
 /**
  * Parse a user-typed decimal amount ("18", "18.5", "1,350,000") into minor units.
  * Rejects more decimals than the currency allows. Returns null on invalid input.
