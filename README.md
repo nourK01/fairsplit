@@ -26,7 +26,7 @@ plus an equal share of the birthday guests' meals and the cake.
   `acknowledge_assignment`, `organizer_assign`, `organizer_release`,
   `expire_stale_allocations`, `line_invariant_violations`.
 - Tests run the real migrations in PGlite (Postgres in WASM), no Docker needed.
-- Hosted project: `jxzgvhyubhrjfszfvgpk`. Both migrations were applied by hand
+- Hosted project: `jxzgvhyubhrjfszfvgpk`. All three migrations were applied by hand
   in the SQL Editor, so when the CLI is linked, first mark them applied:
   `supabase migration repair --status applied 20261201000001 20261201000002 20261201000003`.
 - Local secrets: copy `.env.example` to `.env.local` and fill in the keys.
