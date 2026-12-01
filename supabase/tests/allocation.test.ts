@@ -1,7 +1,7 @@
 import type { PGlite } from "@electric-sql/pglite";
 import fc from "fast-check";
 import { beforeAll, describe, expect, it } from "vitest";
-import { call, failsWith, freshDb, key, lineState, seed, violations } from "./db";
+import { asRole, call, failsWith, freshDb, key, lineState, seed, violations } from "./db";
 
 let db: PGlite;
 beforeAll(async () => {
@@ -16,11 +16,43 @@ describe("schema", () => {
     expect(rows).toEqual([]);
   });
 
+  it("runs these tests as service_role, not a superuser", async () => {
+    const { rows } = await db.query<{ current_user: string }>(`select current_user`);
+    expect(rows[0].current_user).toBe("service_role");
+  });
+
+  it("locks the browser roles out of every table and function", async () => {
+    const f = await seed(db, { people: ["a"], lines: { x: 1 } });
+    for (const role of ["anon", "authenticated"]) {
+      await asRole(db, role, async () => {
+        await expect(db.query(`select * from outing`)).rejects.toThrow(/permission denied/);
+        await expect(db.query(`select * from participant`)).rejects.toThrow(/permission denied/);
+        await expect(
+          db.query(`select claim_units($1, $2, $3, 1, 'idem-anon-1')`, [f.outing, f.people.a, f.lines.x]),
+        ).rejects.toThrow(/permission denied/);
+      });
+    }
+  });
+
+  it("deleting an outing cascades through its audit log", async () => {
+    const f = await seed(db, { people: ["a"], lines: { x: 1 } });
+    await call(db, "claim_units", f.outing, f.people.a, f.lines.x, 1, key());
+    await db.query(`delete from outing where id = $1`, [f.outing]);
+    const { rows } = await db.query(`select 1 from audit_event where outing_id = $1`, [f.outing]);
+    expect(rows).toEqual([]);
+  });
+
   it("keeps the audit log append-only", async () => {
     const f = await seed(db, { people: ["a"], lines: { x: 1 } });
     await call(db, "claim_units", f.outing, f.people.a, f.lines.x, 1, key());
-    await expect(db.query(`update audit_event set action = 'x'`)).rejects.toThrow(/append-only/);
-    await expect(db.query(`delete from audit_event`)).rejects.toThrow(/append-only/);
+    // Layer 1: the server role has no UPDATE/DELETE privilege on the log.
+    await expect(db.query(`update audit_event set action = 'x'`)).rejects.toThrow(/permission denied/);
+    await expect(db.query(`delete from audit_event`)).rejects.toThrow(/permission denied/);
+    // Layer 2: even a superuser is stopped by the trigger.
+    await asRole(db, "postgres", async () => {
+      await expect(db.query(`update audit_event set action = 'x'`)).rejects.toThrow(/append-only/);
+      await expect(db.query(`delete from audit_event`)).rejects.toThrow(/append-only/);
+    });
   });
 
   it("rejects a line whose counters would exceed its quantity", async () => {

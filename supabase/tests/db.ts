@@ -4,13 +4,34 @@ import { PGlite } from "@electric-sql/pglite";
 
 const MIGRATIONS = join(__dirname, "..", "migrations");
 
-/** Fresh in-memory Postgres with all migrations applied. */
+/**
+ * Fresh in-memory Postgres with all migrations applied, mimicking Supabase:
+ * the roles exist and have NO default privileges, so missing grants fail here
+ * exactly as they would on a hosted project. Afterwards the session runs as
+ * service_role (like our server), not as a superuser.
+ */
 export async function freshDb(): Promise<PGlite> {
   const db = new PGlite();
+  await db.exec(`
+    create role anon nologin;
+    create role authenticated nologin;
+    create role service_role nologin bypassrls;
+  `);
   for (const file of readdirSync(MIGRATIONS).filter((f) => f.endsWith(".sql")).sort()) {
     await db.exec(readFileSync(join(MIGRATIONS, file), "utf8"));
   }
+  await db.exec(`set role service_role`);
   return db;
+}
+
+/** Run a statement as another role, then switch back to service_role. */
+export async function asRole<T>(db: PGlite, role: string, fn: () => Promise<T>): Promise<T> {
+  await db.exec(`reset role; set role ${role}`);
+  try {
+    return await fn();
+  } finally {
+    await db.exec(`reset role; set role service_role`);
+  }
 }
 
 let counter = 0;
