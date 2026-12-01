@@ -185,12 +185,18 @@ describe("live: the public (publishable) key is locked out", () => {
   });
 
   it("cannot write", async () => {
-    const { error } = await publicClient.from("outing").update({ title: "hacked" }).eq("id", outingId);
+    // The request may return an error or silently match zero rows; either way nothing changes.
+    await publicClient.from("outing").update({ title: "hacked" }).eq("id", outingId);
+    await publicClient.from("participant").delete().eq("outing_id", outingId);
     const row = (await must(admin.from("outing").select("title").eq("id", outingId).single())) as {
       title: string;
     };
     expect(row.title).toBe("LIVE TEST — safe to delete");
-    expect(error !== null || true).toBe(true);
+    const { count } = await admin
+      .from("participant")
+      .select("id", { count: "exact", head: true })
+      .eq("outing_id", outingId);
+    expect(count).toBe(12);
   });
 
   it("cannot call the claim functions", async () => {

@@ -9,7 +9,7 @@ plus an equal share of the birthday guests' meals and the cake.
 |---|---|
 | M0 Project skeleton, CI | ✅ (Supabase project + Vercel deploy still to connect) |
 | M1 Calculation engine | ✅ `src/lib/engine` — 39 tests incl. property tests over 10,000 random outings |
-| M2 Schema, RLS, transactional RPCs | ✅ (`supabase/`) — 14 DB tests on PGlite; applied to Supabase project `jxzgvhyubhrjfszfvgpk` (Frankfurt) via SQL Editor on 2026-12-01; true multi-connection race tests pending |
+| M2 Schema, RLS, transactional RPCs | ✅ (`supabase/`) — 14 DB tests on PGlite; migrations 1–3 applied to Supabase project `jxzgvhyubhrjfszfvgpk` (Frankfurt) via SQL Editor on 2026-12-01; 7 live tests pass (`npm run test:live`: real concurrent races, public-key lockout) |
 | M3 Organizer setup flow | ⏳ next |
 
 ## Database
@@ -28,7 +28,7 @@ plus an equal share of the birthday guests' meals and the cake.
 - Tests run the real migrations in PGlite (Postgres in WASM), no Docker needed.
 - Hosted project: `jxzgvhyubhrjfszfvgpk`. Both migrations were applied by hand
   in the SQL Editor, so when the CLI is linked, first mark them applied:
-  `supabase migration repair --status applied 20261201000001 20261201000002`.
+  `supabase migration repair --status applied 20261201000001 20261201000002 20261201000003`.
 - Local secrets: copy `.env.example` to `.env.local` and fill in the keys.
 
 ## Calculation engine
