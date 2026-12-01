@@ -9,7 +9,23 @@ plus an equal share of the birthday guests' meals and the cake.
 |---|---|
 | M0 Project skeleton, CI | ✅ (Supabase project + Vercel deploy still to connect) |
 | M1 Calculation engine | ✅ `src/lib/engine` — 39 tests incl. property tests over 10,000 random outings |
-| M2 Schema, RLS, transactional RPCs | ⏳ next |
+| M2 Schema, RLS, transactional RPCs | ✅ locally (`supabase/`) — 14 DB tests on PGlite; not yet pushed to a Supabase project; true multi-connection race tests pending |
+| M3 Organizer setup flow | ⏳ next |
+
+## Database
+
+`supabase/migrations` holds the schema and the claim/share functions.
+
+- RLS on every table with no policies: browsers can't touch the database;
+  only the server (service role) can, through the functions.
+- Every write locks its outing row, so writes to one outing run one at a
+  time (no lost updates, no double allocation, no deadlocks), and
+  `receipt_line` CHECK constraints enforce
+  `reserved + allocated ≤ quantity` as a second safety net.
+- Functions: `claim_units`, `create_share`, `respond_share`, `cancel_share`,
+  `acknowledge_assignment`, `organizer_assign`, `organizer_release`,
+  `expire_stale_allocations`, `line_invariant_violations`.
+- Tests run the real migrations in PGlite (Postgres in WASM), no Docker needed.
 
 ## Calculation engine
 
