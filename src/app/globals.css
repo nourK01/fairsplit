@@ -1,0 +1,39 @@
+@import "tailwindcss";
+
+/* FairSplit design tokens (plan §E). Light, white-and-navy identity. */
+@theme {
+  --color-navy-900: #0b1f3a;
+  --color-navy-700: #1e3a66;
+  --color-blue-600: #2563eb;
+  --color-blue-50: #eef3ff;
+  --color-gray-50: #f7f8fa;
+  --color-gray-200: #e4e7ec;
+  --color-gray-600: #4b5565;
+  --color-success: #157f3b;
+  --color-success-bg: #eaf6ee;
+  --color-warning: #b54708;
+  --color-warning-bg: #fff6e5;
+  --color-danger: #b42318;
+  --color-danger-bg: #fef0ef;
+  --radius-card: 12px;
+  --radius-button: 10px;
+  --font-sans: var(--font-inter), "Noto Sans Arabic", system-ui, sans-serif;
+}
+
+body {
+  background: #ffffff;
+  color: var(--color-navy-900);
+  font-family: var(--font-sans);
+}
+
+/* Money always uses tabular figures so columns line up. */
+.money {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    transition: none !important;
+    animation: none !important;
+  }
+}
