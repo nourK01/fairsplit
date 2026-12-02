@@ -21,6 +21,8 @@ export function DetailsForm({ outingId, initial }: { outingId?: string; initial?
     initial ?? { title: "", celebrationDate: "", placeName: "", expectedAttendees: 10 },
   );
   const set = <K extends keyof DetailsInput>(k: K, v: DetailsInput[K]) => setForm((f) => ({ ...f, [k]: v }));
+  // Kept as typed so the field can be cleared and retyped; validated on save.
+  const [count, setCount] = useState(String(form.expectedAttendees));
 
   // Default to today in the guest's own timezone — only knowable in the browser.
   useEffect(() => {
@@ -32,7 +34,8 @@ export function DetailsForm({ outingId, initial }: { outingId?: string; initial?
     e.preventDefault();
     setError(null);
     start(async () => {
-      const res = outingId ? await saveDetails(outingId, form) : await createOuting(form);
+      const input = { ...form, expectedAttendees: Number(count) };
+      const res = outingId ? await saveDetails(outingId, input) : await createOuting(input);
       // createOuting redirects on success, so only failures return here.
       if (!res.ok) return setError(res.error);
       if (outingId) router.push(stepHref(outingId, "people"));
@@ -80,8 +83,8 @@ export function DetailsForm({ outingId, initial }: { outingId?: string; initial?
           min={1}
           max={100}
           className={inputClass}
-          value={form.expectedAttendees}
-          onChange={(e) => set("expectedAttendees", Number(e.target.value))}
+          value={count}
+          onChange={(e) => setCount(e.target.value.replace(/\D/g, "").slice(0, 3))}
           required
         />
       </Field>

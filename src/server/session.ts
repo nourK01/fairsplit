@@ -1,6 +1,7 @@
 import "server-only";
 import { cookies, headers } from "next/headers";
 import { redirect } from "next/navigation";
+import { connection } from "next/server";
 import { randomToken, sha256 } from "./crypto";
 import { db } from "./db";
 import { FsError } from "./errors";
@@ -43,6 +44,7 @@ export async function createOrganizerSession(outingId: string) {
 
 /** The organizer session for this outing on this device, or null. Slides the expiry. */
 export async function currentOrganizerSession(outingId: string): Promise<{ id: string } | null> {
+  await connection(); // per-request: compares against the current time
   if (!isUuid(outingId)) return null;
   const token = (await cookies()).get(cookieName(outingId))?.value;
   if (!token) return null;
