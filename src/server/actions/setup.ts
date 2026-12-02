@@ -2,6 +2,7 @@
 
 import { redirect } from "next/navigation";
 import { convert, parseRate } from "@/lib/engine/currency";
+import { receiptToUsd } from "@/lib/receipt-money";
 import { displayName, nameKey } from "@/lib/names";
 import {
   type DetailsInput,
@@ -16,7 +17,7 @@ import {
   receiptSchema,
   toMinor,
 } from "@/lib/setup-schemas";
-import { hashSecret, pinProblem, randomToken, sha256, generateRecoveryCode, normalizeRecoveryCode } from "../crypto";
+import { randomToken, sha256 } from "../crypto";
 import { db, rpc } from "../db";
 import { type ActionResult, FsError, failure } from "../errors";
 import { clientIp, newSessionToken, requireOrganizerAction, setOrganizerCookie, siteOrigin } from "../session";
@@ -147,6 +148,7 @@ async function activeRate(outingId: string): Promise<string | null> {
 export async function saveReceipt(outingId: string, input: ReceiptInput): Promise<ActionResult> {
   const parsed = receiptSchema.safeParse(input);
   if (!parsed.success) return invalid(firstIssue(parsed.error));
+  // `currency` = what the receipt is printed in. Bills are always kept in USD.
   const { currency, lines, adjustments } = parsed.data;
 
   const printed = parsed.data.printedTotal === "" ? null : toMinor(parsed.data.printedTotal, currency);
@@ -154,51 +156,83 @@ export async function saveReceipt(outingId: string, input: ReceiptInput): Promis
 
   try {
     await requireOrganizerAction(outingId);
-    const needsRate = lines.some((l) => l.currency !== currency);
+    const needsRate = currency === "LBP" || lines.some((l) => l.currency === "LBP");
     const rateText = needsRate ? await activeRate(outingId) : null;
     const rate = rateText ? parseRate(rateText) : null;
-    if (needsRate && !rate) return invalid("Some items are in another currency. Confirm the exchange rate first.");
+    if (needsRate && !rate) return invalid("Confirm the dollar exchange rate first.");
 
-    const lineRows = [];
+    const totals: bigint[] = [];
+    const units: (bigint | null)[] = [];
     for (const [i, l] of lines.entries()) {
       const total = toMinor(l.lineTotal, l.currency);
       if (total === null) return invalid(`Line ${i + 1} (“${l.name}”): the total doesn't look right.`);
       const unit = l.unitPrice === "" ? null : toMinor(l.unitPrice, l.currency);
       if (l.unitPrice !== "" && unit === null) return invalid(`Line ${i + 1} (“${l.name}”): the price doesn't look right.`);
-      const conv = l.currency === currency ? null : convert(total, l.currency, currency, rate!);
-      lineRows.push({
+      totals.push(total);
+      units.push(unit);
+    }
+    const adjAmounts: bigint[] = [];
+    for (const a of adjustments) {
+      const amount = toMinor(a.amount, currency);
+      if (amount === null) return invalid(`“${a.label}”: the amount doesn't look right.`);
+      adjAmounts.push(a.kind === "discount" ? -amount : amount);
+    }
+
+    // Exact USD for every line and charge (see receipt-money.ts).
+    const additiveIdx = adjustments.map((a, i) => (a.includedInPrices ? -1 : i)).filter((i) => i >= 0);
+    const money = receiptToUsd(
+      {
+        receiptCurrency: currency,
+        lines: lines.map((l, i) => ({ currency: l.currency, total: totals[i] })),
+        adjustments: additiveIdx.map((i) => adjAmounts[i]),
+        printedTotal: printed,
+      },
+      rate,
+    );
+    const adjUsd = adjustments.map((a, i) => {
+      const k = additiveIdx.indexOf(i);
+      if (k >= 0) return money.adjustmentsUsd[k];
+      // informational (already in prices): convert on its own
+      return currency === "USD" ? adjAmounts[i] : convert(adjAmounts[i], "LBP", "USD", rate!).amount;
+    });
+
+    await rpc("save_receipt_draft", {
+      p_outing: outingId,
+      p_currency: "USD",
+      p_printed_total: money.printedUsd?.toString() ?? null,
+      p_lines: lines.map((l, i) => ({
         name: l.name,
         category: l.category,
         quantity: l.quantity,
         orig_currency: l.currency,
-        orig_unit_minor: unit?.toString() ?? null,
-        orig_line_total_minor: total.toString(),
-        line_total_minor: (conv?.amount ?? total).toString(),
-        conversion_residue: conv && conv.residueNum !== 0n ? `${conv.residueNum}/${conv.residueDen}` : null,
+        orig_unit_minor: units[i]?.toString() ?? null,
+        orig_line_total_minor: totals[i].toString(),
+        line_total_minor: money.linesUsd[i].toString(),
+        conversion_residue: null,
         is_cake: l.isCake,
-      });
-    }
-
-    const adjRows = [];
-    for (const a of adjustments) {
-      const amount = toMinor(a.amount, currency);
-      if (amount === null) return invalid(`“${a.label}”: the amount doesn't look right.`);
-      adjRows.push({
+      })),
+      p_adjustments: adjustments.map((a, i) => ({
         kind: a.kind,
         label: a.label,
-        amount_minor: (a.kind === "discount" ? -amount : amount).toString(),
+        amount_minor: adjUsd[i].toString(),
         treatment: a.includedInPrices ? "included_in_prices" : "additive",
         rule: a.rule,
-      });
-    }
-
-    await rpc("save_receipt_draft", {
-      p_outing: outingId,
-      p_currency: currency,
-      p_printed_total: printed?.toString() ?? null,
-      p_lines: lineRows,
-      p_adjustments: adjRows,
+      })),
     });
+    // Remember what was printed, in its own currency, for the editor and the guests.
+    await db()
+      .from("receipt")
+      .update({
+        printed_currency: currency,
+        ocr_raw: {
+          original: {
+            currency,
+            printedTotal: printed?.toString() ?? null,
+            adjustments: adjAmounts.map((v) => v.toString()),
+          },
+        },
+      })
+      .eq("outing_id", outingId);
     return { ok: true };
   } catch (e) {
     return failure(e);
@@ -251,29 +285,25 @@ export async function saveMoney(outingId: string, input: MoneyInput): Promise<Ac
 export interface PublishResult {
   guestLink: string;
   organizerLink: string;
-  recoveryCode: string;
+}
+
+/** No PIN: the organizer link itself is the key. Unusable placeholder for the legacy PIN columns. */
+function noPin(): string {
+  return `none$${sha256(randomToken())}`;
 }
 
 /**
- * Set the PIN, mint the organizer link and recovery code, and open the outing.
- * The organizer link and recovery code are returned exactly once.
+ * Open the outing and mint the private organizer link (shown once).
+ * Whoever has the organizer link can manage the outing; guests only get the guest link.
  */
-export async function publishOuting(outingId: string, pin: string, pinAgain: string): Promise<ActionResult<PublishResult>> {
-  const problem = pinProblem(pin);
-  if (problem) return invalid(problem) as ActionResult<PublishResult>;
-  if (pin !== pinAgain) return invalid("The two PINs don't match.") as ActionResult<PublishResult>;
+export async function publishOuting(outingId: string): Promise<ActionResult<PublishResult>> {
   try {
     await requireOrganizerAction(outingId);
     const adminKey = randomToken(16);
-    const recoveryCode = generateRecoveryCode();
-    const [pinHash, recoveryHash] = await Promise.all([
-      hashSecret(pin),
-      hashSecret(normalizeRecoveryCode(recoveryCode)),
-    ]);
     await rpc("publish_outing", {
       p_outing: outingId,
-      p_pin_hash: pinHash,
-      p_recovery_hash: recoveryHash,
+      p_pin_hash: noPin(),
+      p_recovery_hash: noPin(),
       p_admin_key_hash: sha256(adminKey),
     });
     const { data } = await db().from("outing").select("public_slug").eq("id", outingId).single();
@@ -282,8 +312,23 @@ export async function publishOuting(outingId: string, pin: string, pinAgain: str
       ok: true,
       guestLink: `${origin}/j/${(data as { public_slug: string }).public_slug}`,
       organizerLink: `${origin}/o/${outingId}/login#k=${adminKey}`,
-      recoveryCode,
     };
+  } catch (e) {
+    return failure(e);
+  }
+}
+
+/**
+ * From a phone that's already signed in: make a new organizer link (e.g. for a
+ * second phone, or if the old one was lost). The previous link stops working.
+ */
+export async function newOrganizerLink(outingId: string): Promise<ActionResult<{ organizerLink: string }>> {
+  try {
+    await requireOrganizerAction(outingId);
+    const adminKey = randomToken(16);
+    const { error } = await db().from("outing").update({ admin_key_hash: sha256(adminKey) }).eq("id", outingId);
+    if (error) throw new Error(error.message);
+    return { ok: true, organizerLink: `${await siteOrigin()}/o/${outingId}/login#k=${adminKey}` };
   } catch (e) {
     return failure(e);
   }

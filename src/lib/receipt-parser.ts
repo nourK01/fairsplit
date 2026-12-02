@@ -1,8 +1,16 @@
 /**
  * Turns OCR text from a restaurant receipt into editable draft rows.
- * Deterministic and conservative: anything uncertain is flagged for review,
- * and nothing is ever saved without the organizer confirming it.
- * Handles English/French/Arabic keywords, Arabic-Indic digits, USD and LBP.
+ *
+ * Reads a receipt the way a person does:
+ *  - items sit between the header and the first TOTAL line; everything after
+ *    TOTAL (payments, change, VAT summary tables, barcodes) is ignored —
+ *    except the shop's printed exchange rate;
+ *  - a price is a standalone number token ("550,000.00", "$18.00"), never a
+ *    number glued to letters ("1BOX=1");
+ *  - zero-priced modifier lines ("1 @ 0.00") and header lines (slip, staff,
+ *    VAT #, date…) are not items; noisy text from photos is filtered out.
+ * Conservative by design: uncertain rows are flagged, and nothing is saved
+ * until the organizer confirms the receipt.
  */
 import type { Currency } from "./engine/money";
 
@@ -11,7 +19,7 @@ export interface ParsedLine {
   quantity: number;
   unitPrice: string; // decimal string, "" when not printed
   lineTotal: string; // decimal string
-  /** Needs a human look: qty × price ≠ total, missing qty, odd text. */
+  /** Needs a human look: qty × price ≠ total, odd text. */
   flagged: boolean;
 }
 
@@ -22,11 +30,14 @@ export interface ParsedAdjustment {
 }
 
 export interface ParsedReceipt {
+  /** Currency the receipt total is printed in. */
   currency: Currency;
   lines: ParsedLine[];
   adjustments: ParsedAdjustment[];
   printedTotal: string;
-  /** Lines we couldn't use — shown so nothing silently disappears. */
+  /** "LBP per 1 USD" if the receipt prints its exchange rate, else "". */
+  exchangeRate: string;
+  /** Lines we couldn't use — so nothing silently disappears. */
   skipped: string[];
 }
 
@@ -40,66 +51,78 @@ function normalizeDigits(s: string): string {
 }
 
 const KW = {
-  total: /\b(grand\s*total|total\s*(due|ttc)?|net\s*(total|amount)?|amount\s*due|à\s*payer|a\s*payer|to\s*pay)\b|الإجمالي|الاجمالي|المجموع\s*الكلي|المبلغ\s*المستحق/i,
+  total: /\b(grand\s*total|total|net\s*(total|amount)|amount\s*due|à\s*payer|a\s*payer|to\s*pay)\b|الإجمالي|الاجمالي|المجموع\s*الكلي|المبلغ\s*المستحق/i,
   subtotal: /\b(sub\s*-?\s*total|sous[\s-]*total|total\s*ht)\b|المجموع\s*الفرعي/i,
   tax: /\b(vat|tva|tax|taxe)\b|ضريبة|القيمة\s*المضافة/i,
   service: /\b(service(\s*charge)?|serv\.?)\b|خدمة/i,
   discount: /\b(discount|remise|promo|réduction|reduction)\b|خصم|حسم/i,
   tip: /\b(tip|pourboire|gratuity)\b|بقشيش|إكرامية/i,
-  skip: /\b(table|tel|phone|date|time|cashier|server|waiter|invoice|receipt|bill\s*no|check\s*no|order|guests?|cover|thank|merci|www\.|@|change|cash|card|visa|master|paid|tendered|rate)\b|^\s*#|طاولة|هاتف|تاريخ|شكرا/i,
+  header: /\b(description|item|qty|quantity|amount|price|article|désignation)\b/i,
+  skip: /\b(table|tel|phone|mob|date|time|cashier|server|waiter|staff|slip|trans|invoice|receipt|bill\s*no|check\s*no|order|guests?|cover|thank|merci|change|cash|card|visa|master|paid|tendered|rate|pos|usdpos|ref|terminal|auth)\b|#|www\.|@\s*[1-9]|طاولة|هاتف|تاريخ|شكرا/i,
   lbp: /\b(lbp|l\.?\s?l\.?|ll)\b|ل\.?\s?ل|ليرة/i,
   usd: /\$|\busd\b|دولار/i,
+  exchangeRate: /exchange\s*rate[^0-9]{0,20}(\d{1,3}(?:[,. ]\d{3})+|\d{4,6})/i,
 };
 
-// Amount tokens: 1,350,000 | 1.350.000 | 1 350 000 | 18.50 | 18,50 | 15
-const AMOUNT = /(?<![\w.,])(\d{1,3}(?:[ ,.](?=\d{3}(?!\d))\d{3})+|\d+)(?:[.,](\d{1,2}))?(?![\d])/g;
+const LETTERS = /[A-Za-z؀-ۿ]/;
+const WORD = /[A-Za-z؀-ۿ]{3,}/;
 
-interface Amount {
-  value: number; // in major units, exact enough for 2 decimals
+interface Tok {
   text: string;
-  index: number;
-  hasDecimals: boolean;
+  amount: number | null; // major units when the token is a standalone number
+  decimals: boolean;
 }
 
-function amountsIn(line: string): Amount[] {
-  const out: Amount[] = [];
-  for (const m of line.matchAll(AMOUNT)) {
-    const intPart = m[1].replace(/[ ,.]/g, "");
-    const dec = m[2] ?? "";
-    if (intPart.length > 12) continue;
-    out.push({
-      value: Number(intPart) + (dec ? Number(dec) / 10 ** dec.length : 0),
-      text: m[0],
-      index: m.index ?? 0,
-      hasDecimals: dec.length > 0,
-    });
+/** A standalone money token: optional sign/currency marks around a number. */
+function asAmount(raw: string): { value: number; decimals: boolean } | null {
+  if (/%/.test(raw)) return null; // "11%" is a rate, not a price
+  const t = raw.replace(/^[($€£+]+|[)*:;,.]+$/g, "").replace(/^\$|\$$/g, "");
+  const neg = t.startsWith("-");
+  const body = neg ? t.slice(1).replace(/^\$/, "") : t;
+  // 1,350,000 | 1.350.000 | 18.50 | 18,50 | 15 | 550,000.00
+  const m = /^(\d{1,3}(?:[.,]\d{3})+|\d+)(?:[.,](\d{1,2}))?$/.exec(body);
+  if (!m) return null;
+  const int = Number(m[1].replace(/[.,]/g, ""));
+  const dec = m[2] ? Number(m[2]) / 10 ** m[2].length : 0;
+  return { value: (neg ? -1 : 1) * (int + dec), decimals: Boolean(m[2]) };
+}
+
+function tokenize(line: string): Tok[] {
+  const raw = line.split(/\s+/).filter(Boolean);
+  const out: Tok[] = [];
+  for (let i = 0; i < raw.length; i++) {
+    let text = raw[i];
+    // "520 000" / "1 350 000": glue space-separated thousands groups
+    while (/^\d{1,3}$/.test(text.replace(/^[-$]/, "")) && /^\d{3}([.,]\d{1,2})?\*?$/.test(raw[i + 1] ?? "")) {
+      text += raw[++i];
+    }
+    const a = asAmount(text);
+    out.push({ text, amount: a ? a.value : null, decimals: a?.decimals ?? false });
   }
   return out;
 }
 
 function fmt(v: number, currency: Currency): string {
-  return currency === "LBP" ? String(Math.round(v)) : (Math.round(v * 100) / 100).toFixed(2);
+  return currency === "LBP" ? String(Math.round(Math.abs(v))) : (Math.round(Math.abs(v) * 100) / 100).toFixed(2);
 }
 
-function cleanName(s: string): string {
-  return s
-    .replace(AMOUNT, " ")
-    .replace(/(\$|usd|lbp|l\.l\.?|ل\.?ل)/gi, " ")
-    .replace(/[|:*_=~]+/g, " ")
-    .replace(/\s+[xX×]\s*$/, "")
-    .replace(/^\s*[xX×]\s+/, "")
+/** Looks like real words rather than photo noise. */
+function plausibleName(name: string): boolean {
+  if (!WORD.test(name)) return false;
+  const chars = name.replace(/\s/g, "");
+  const letters = (chars.match(/[A-Za-z؀-ۿ]/g) ?? []).length;
+  return letters / Math.max(chars.length, 1) >= 0.6;
+}
+
+function cleanName(words: string[]): string {
+  return words
+    .join(" ")
+    .replace(/[|*_=~©®»«•]+/g, " ")
+    .replace(/(^|\s)[xX×](\s|$)/g, " ")
+    .replace(/\b(usd|lbp)\b/gi, " ")
     .replace(/\s+/g, " ")
+    .replace(/^[^A-Za-z؀-ۿ0-9]+|[^A-Za-z؀-ۿ0-9)]+$/g, "")
     .trim();
-}
-
-export function detectCurrency(text: string, amounts: number[]): Currency {
-  const lbp = KW.lbp.test(text);
-  const usd = KW.usd.test(text);
-  if (lbp && !usd) return "LBP";
-  if (usd && !lbp) return "USD";
-  // Lebanese pound prices are in the thousands; dollar prices rarely are.
-  const big = amounts.filter((a) => a >= 10000).length;
-  return big >= Math.max(1, amounts.length / 2) ? "LBP" : "USD";
 }
 
 export function parseReceiptText(raw: string): ParsedReceipt {
@@ -108,88 +131,118 @@ export function parseReceiptText(raw: string): ParsedReceipt {
     .map((l) => l.replace(/\t+/g, "  ").trim())
     .filter((l) => l.length > 0);
 
-  const allAmounts = textLines.flatMap((l) => amountsIn(l).map((a) => a.value));
-  const currency = detectCurrency(raw, allAmounts);
+  // ---- exchange rate printed anywhere ("Our Exchange Rate is LBP 89,500")
+  let exchangeRate = "";
+  for (const l of textLines) {
+    const m = KW.exchangeRate.exec(l);
+    if (m) {
+      const v = Number(m[1].replace(/[,. ]/g, ""));
+      if (v >= 1000 && v <= 1_000_000) exchangeRate = String(v);
+    }
+  }
+
+  // ---- zone: after the column header (if any), up to the first TOTAL line
+  const headerIdx = textLines.findIndex((l) => KW.header.test(l) && tokenize(l).every((t) => t.amount === null));
+  const start = headerIdx >= 0 ? headerIdx + 1 : 0;
+  let totalIdx = -1;
+  for (let i = start; i < textLines.length; i++) {
+    const l = textLines[i];
+    if (KW.total.test(l) && !KW.subtotal.test(l) && tokenize(l).some((t) => t.amount !== null)) {
+      totalIdx = i;
+      break;
+    }
+  }
+  const end = totalIdx >= 0 ? totalIdx : textLines.length;
+
+  // ---- currency: the TOTAL line's marker wins; then the item zone; then magnitude
+  const zoneText = textLines.slice(start, end + 1).join("\n");
+  const totalLine = totalIdx >= 0 ? textLines[totalIdx] : "";
+  const zoneAmounts = textLines.slice(start, end + 1).flatMap((l) => tokenize(l).map((t) => t.amount ?? 0)).filter((v) => v > 0);
+  let currency: Currency;
+  if (KW.lbp.test(totalLine) && !KW.usd.test(totalLine)) currency = "LBP";
+  else if (KW.usd.test(totalLine) && !KW.lbp.test(totalLine)) currency = "USD";
+  else if (KW.lbp.test(zoneText) && !KW.usd.test(zoneText)) currency = "LBP";
+  else if (KW.usd.test(zoneText) && !KW.lbp.test(zoneText)) currency = "USD";
+  else {
+    const big = zoneAmounts.filter((a) => a >= 10000).length;
+    currency = big >= Math.max(1, zoneAmounts.length / 2) ? "LBP" : "USD";
+  }
 
   const lines: ParsedLine[] = [];
   const adjustments: ParsedAdjustment[] = [];
   const skipped: string[] = [];
-  let printedTotal = "";
+  const printedTotal = totalIdx >= 0 ? fmt(tokenize(totalLine).filter((t) => t.amount !== null).at(-1)!.amount!, currency) : "";
 
-  for (const line of textLines) {
-    const amounts = amountsIn(line);
-    const letters = /[A-Za-z؀-ۿ]/.test(line);
-    const last = amounts[amounts.length - 1];
+  for (let i = start; i < end; i++) {
+    const line = textLines[i];
+    const toks = tokenize(line);
+    const amounts = toks.filter((t) => t.amount !== null);
+    const last = amounts.at(-1);
 
-    if (KW.subtotal.test(line)) continue; // recomputed from items
-    if (KW.total.test(line) && last) {
-      printedTotal = fmt(last.value, currency); // the last "total" line wins
+    if (KW.subtotal.test(line)) continue; // recomputed from the items
+    if (last && last.amount !== 0) {
+      const value = fmt(last.amount!, currency);
+      if (KW.discount.test(line)) {
+        adjustments.push({ kind: "discount", label: "Discount", amount: value });
+        continue;
+      }
+      if (KW.service.test(line) && !KW.skip.test(line)) {
+        adjustments.push({ kind: "service_charge", label: "Service charge", amount: value });
+        continue;
+      }
+      if (KW.tax.test(line) && !/#/.test(line)) {
+        adjustments.push({ kind: "tax", label: "VAT / tax", amount: value });
+        continue;
+      }
+      if (KW.tip.test(line)) {
+        adjustments.push({ kind: "printed_tip", label: "Tip already on the receipt", amount: value });
+        continue;
+      }
+    }
+    if (!last || !LETTERS.test(line) || KW.skip.test(line)) {
+      if (line.length > 2 && LETTERS.test(line)) skipped.push(line);
       continue;
     }
-    if (last && KW.discount.test(line)) {
-      adjustments.push({ kind: "discount", label: "Discount", amount: fmt(last.value, currency) });
-      continue;
-    }
-    if (last && KW.service.test(line)) {
-      adjustments.push({ kind: "service_charge", label: "Service charge", amount: fmt(last.value, currency) });
-      continue;
-    }
-    if (last && KW.tax.test(line)) {
-      // "VAT 11%" with a single number is a rate, not an amount.
-      const amt = amounts.length > 1 || !/%/.test(line) ? last : null;
-      if (amt) adjustments.push({ kind: "tax", label: "VAT / tax", amount: fmt(amt.value, currency) });
-      else skipped.push(line);
-      continue;
-    }
-    if (last && KW.tip.test(line)) {
-      adjustments.push({ kind: "printed_tip", label: "Tip already on the receipt", amount: fmt(last.value, currency) });
-      continue;
-    }
-    if (!last || !letters || KW.skip.test(line)) {
-      if (line.length > 2) skipped.push(line);
-      continue;
-    }
+    if (last.amount! <= 0) continue; // "1 @ 0.00 0.00" add-ons, refunds
 
-    // ---- an item line
-    let rest = line;
+    // ---- an item line: [qty] [x] name … [unit] total
     let quantity = 1;
     let qtyFound = false;
-    // "2 Lemonade …" / "2x Lemonade …": a small leading number followed by a word.
-    const lead = /^\s*(\d{1,2})\s*[xX×]?\s+(?=[A-Za-z؀-ۿ])/.exec(rest);
-    // "Lemonade x2 …" / "Lemonade 2x …"
-    const trail = /(?:[xX×]\s*(\d{1,2})|(\d{1,2})\s*[xX×])(?=\s|$)/.exec(rest);
-    if (lead) {
-      quantity = Number(lead[1]);
+    let rest = toks;
+    const first = toks[0];
+    if (first.amount !== null && Number.isInteger(first.amount) && first.amount >= 1 && first.amount <= 99 && !first.decimals && toks.length > 2) {
+      quantity = first.amount;
       qtyFound = true;
-      rest = rest.slice(lead[0].length);
-    } else if (trail) {
-      quantity = Number(trail[1] ?? trail[2]);
-      qtyFound = true;
-      rest = rest.replace(trail[0], " ");
+      rest = toks.slice(1);
+      if (/^[xX×]$/.test(rest[0]?.text ?? "")) rest = rest.slice(1);
+    } else {
+      const q = toks.findIndex((t) => /^(?:[xX×](\d{1,2})|(\d{1,2})[xX×])$/.test(t.text));
+      if (q >= 0) {
+        const m = /^(?:[xX×](\d{1,2})|(\d{1,2})[xX×])$/.exec(toks[q].text)!;
+        quantity = Number(m[1] ?? m[2]);
+        qtyFound = true;
+        rest = toks.filter((_, k) => k !== q);
+      }
     }
-    if (quantity < 1) quantity = 1;
 
-    const prices = amountsIn(rest);
-    const total = prices[prices.length - 1];
-    if (!total) {
+    const firstPrice = rest.findIndex((t) => t.amount !== null);
+    const prices = rest.slice(firstPrice).filter((t) => t.amount !== null && t.amount > 0);
+    const name = cleanName(rest.slice(0, firstPrice < 0 ? rest.length : firstPrice).map((t) => t.text));
+    const total = prices.at(-1);
+    if (!total || firstPrice <= 0 || !plausibleName(name)) {
       skipped.push(line);
       continue;
     }
-    const unit = prices.length >= 2 ? prices[prices.length - 2] : null;
-    const name = cleanName(rest.slice(0, prices[0].index));
-    if (!name) {
-      skipped.push(line);
-      continue;
-    }
-    const consistent = unit ? Math.abs(unit.value * quantity - total.value) < 0.005 : true;
+    const unit = prices.length >= 2 ? prices.at(-2)! : null;
+    const consistent = unit ? Math.abs(unit.amount! * quantity - total.amount!) < 0.005 : true;
     lines.push({
       name,
       quantity,
-      unitPrice: unit ? fmt(unit.value, currency) : quantity === 1 ? fmt(total.value, currency) : "",
-      lineTotal: fmt(total.value, currency),
-      flagged: !consistent || (!qtyFound && /\d/.test(name)) || name.length < 2,
+      unitPrice: unit ? fmt(unit.amount!, currency) : quantity === 1 ? fmt(total.amount!, currency) : "",
+      lineTotal: fmt(total.amount!, currency),
+      flagged: !consistent || (!qtyFound && /\d/.test(name)),
     });
   }
 
-  return { currency, lines, adjustments, printedTotal, skipped };
+  return { currency, lines, adjustments, printedTotal, exchangeRate, skipped };
 }

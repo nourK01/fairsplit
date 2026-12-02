@@ -3,9 +3,10 @@
 import { useState } from "react";
 import { type Currency, formatMoney } from "@/lib/engine/money";
 import type { BillData } from "@/server/state";
+import { Dual } from "../Dual";
 import { Badge, cx } from "../ui";
 
-function Row({ label, value, strong, muted }: { label: string; value: string; strong?: boolean; muted?: boolean }) {
+function Row({ label, value, strong, muted }: { label: string; value: React.ReactNode; strong?: boolean; muted?: boolean }) {
   return (
     <div className={cx("flex items-baseline justify-between gap-4 py-1.5", muted && "text-gray-600", strong && "font-semibold")}>
       <span>{label}</span>
@@ -21,6 +22,7 @@ export function BillView({
   isFinal,
   tipPercent,
   name,
+  rate = null,
 }: {
   bill: BillData;
   currency: Currency;
@@ -28,9 +30,12 @@ export function BillView({
   isFinal: boolean;
   tipPercent: string;
   name: string;
+  /** "LBP per 1 USD" — shows LBP next to every dollar amount. */
+  rate?: string | null;
 }) {
   const [details, setDetails] = useState(false);
-  const m = (s: string) => formatMoney(BigInt(s), currency);
+  const m = (s: string) =>
+    currency === "USD" ? <Dual usd={s} rate={rate} /> : <span className="money">{formatMoney(BigInt(s), currency)}</span>;
   const discount = BigInt(bill.discount);
   const rounding = BigInt(bill.rounding);
 

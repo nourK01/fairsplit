@@ -6,6 +6,8 @@ import { type BillData, compute, type OutingState, toBillData } from "./state";
 /** Everything one guest may see. Built on the server from the full state. */
 export interface GuestView {
   slug: string;
+  /** Confirmed "LBP per 1 USD", for showing LBP next to every dollar amount. */
+  rate: string | null;
   version: number;
   outing: { title: string; placeName: string; status: OutingState["status"]; currency: Currency; tipRateBp: number };
   me: { id: string; displayName: string; isBirthday: boolean; done: boolean };
@@ -15,6 +17,9 @@ export interface GuestView {
     category: OutingState["lines"][number]["category"];
     quantity: number;
     lineTotalMinor: string;
+    /** As printed on the receipt (e.g. LBP), shown next to the dollars. */
+    origCurrency: Currency;
+    origLineTotalMinor: string;
     available: number;
     mySoloUnits: number;
   }[];
@@ -39,6 +44,13 @@ export interface GuestView {
 }
 
 export async function buildGuestView(state: OutingState, participantId: string): Promise<GuestView> {
+  const { data: origRows } = await db()
+    .from("receipt_line")
+    .select("id, orig_currency, orig_line_total_minor::text, receipt!inner(outing_id)")
+    .eq("receipt.outing_id", state.id);
+  const orig = new Map(
+    ((origRows ?? []) as unknown as { id: string; orig_currency: Currency; orig_line_total_minor: string }[]).map((r) => [r.id, r]),
+  );
   const nameOf = new Map(state.participants.map((p) => [p.id, p.display_name]));
   const me = state.participants.find((p) => p.id === participantId)!;
 
@@ -87,6 +99,7 @@ export async function buildGuestView(state: OutingState, participantId: string):
 
   return {
     slug: state.public_slug,
+    rate: state.rate?.rate ?? null,
     version: state.version,
     outing: {
       title: state.title,
@@ -104,6 +117,8 @@ export async function buildGuestView(state: OutingState, participantId: string):
         category: l.category,
         quantity: l.quantity,
         lineTotalMinor: l.line_total_minor,
+        origCurrency: orig.get(l.id)?.orig_currency ?? state.currency,
+        origLineTotalMinor: orig.get(l.id)?.orig_line_total_minor ?? l.line_total_minor,
         available: l.quantity - l.reserved_units - l.allocated_units,
         mySoloUnits: soloUnits.get(l.id) ?? 0,
       })),

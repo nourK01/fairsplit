@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { dualText, lbpFor } from "@/lib/dual";
 import { type Currency, formatMoney } from "@/lib/engine/money";
 import type { BillData } from "@/server/state";
 import { Button } from "../ui";
@@ -12,10 +13,16 @@ interface Props {
   name: string;
   lineNames: Record<string, string>;
   tipPercent: string;
+  rate?: string | null;
 }
 
-function lines({ bill, currency, title, name, lineNames, tipPercent }: Props): [string, string][] {
-  const m = (s: string) => formatMoney(BigInt(s), currency);
+function money(p: Props, s: string): string {
+  return p.currency === "USD" ? dualText(BigInt(s), p.rate ?? null) : formatMoney(BigInt(s), p.currency);
+}
+
+function lines(p: Props): [string, string][] {
+  const { bill, lineNames, tipPercent } = p;
+  const m = (s: string) => money(p, s);
   const rows: [string, string][] = [];
   for (const i of bill.items) {
     rows.push([`${lineNames[i.lineId] ?? "Item"} × ${i.units}${i.sharedWith > 1 ? ` (shared by ${i.sharedWith})` : ""}`, m(i.amount)]);
@@ -30,8 +37,6 @@ function lines({ bill, currency, title, name, lineNames, tipPercent }: Props): [
     rows.push(["Share of the cake", m(bill.cakeShare)]);
   }
   if (BigInt(bill.rounding) !== 0n) rows.push(["Rounding", m(bill.rounding)]);
-  void title;
-  void name;
   return rows;
 }
 
@@ -40,7 +45,7 @@ export function billText(p: Props): string {
   return [
     `🎂 ${p.title}: ${p.name}'s bill`,
     ...rows.map(([l, v]) => `${l}: ${v}`),
-    `TOTAL: ${formatMoney(BigInt(p.bill.owes), p.currency)}`,
+    `TOTAL: ${money(p, p.bill.owes)}`,
     "(FairSplit)",
   ].join("\n");
 }
@@ -51,7 +56,7 @@ function drawImage(p: Props): Promise<Blob | null> {
   const W = 720;
   const pad = 48;
   const lineH = 44;
-  const H = pad * 2 + 140 + rows.length * lineH + 120;
+  const H = pad * 2 + 140 + rows.length * lineH + 150;
   const scale = 2;
   const canvas = document.createElement("canvas");
   canvas.width = W * scale;
@@ -104,12 +109,18 @@ function drawImage(p: Props): Promise<Blob | null> {
   ctx.fillText("TOTAL YOU OWE", pad, y + 40);
   ctx.textAlign = "right";
   ctx.fillText(formatMoney(BigInt(p.bill.owes), p.currency), W - pad, y + 40);
+  const lbpTotal = p.currency === "USD" ? lbpFor(BigInt(p.bill.owes), p.rate ?? null) : null;
+  if (lbpTotal !== null) {
+    ctx.font = font(400, 22);
+    ctx.fillStyle = "#4B5565";
+    ctx.fillText(`≈ ${formatMoney(lbpTotal, "LBP")}`, W - pad, y + 72);
+  }
   return new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
 }
 
 export function BillExport(props: Props) {
   const [msg, setMsg] = useState<string | null>(null);
-  const total = formatMoney(BigInt(props.bill.owes), props.currency);
+  const total = money(props, props.bill.owes);
   const text = billText(props);
 
   async function copyTotal() {

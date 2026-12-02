@@ -2,12 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
+import { dualText } from "@/lib/dual";
 import { formatMoney } from "@/lib/engine/money";
 import { bpToPercent } from "@/lib/setup-schemas";
 import { answerAssignment, answerShare, claim, markDone, proposeShare, withdrawShare } from "@/server/actions/guest";
 import type { GuestView } from "@/server/guest-view";
 import { BillExport } from "../bill/BillExport";
 import { BillView } from "../bill/BillView";
+import { Dual } from "../Dual";
 import { Sheet } from "../Sheet";
 import { useLiveRefresh } from "../useLiveRefresh";
 import { ActionBar, Badge, Button, cx, inputClass, Notice } from "../ui";
@@ -27,8 +29,14 @@ const key = () => crypto.randomUUID();
 
 /** "$18.00 each", or "≈ $3.34 each" when the line total doesn't divide evenly. */
 function eachPrice(l: Line, fmt: (n: bigint) => string) {
-  const total = BigInt(l.lineTotalMinor);
   const q = BigInt(l.quantity);
+  if (l.origCurrency === "LBP") {
+    // as printed on the receipt, with the dollars right next to it
+    const lbp = BigInt(l.origLineTotalMinor) / q;
+    const usd = BigInt(l.lineTotalMinor);
+    return `${formatMoney(lbp, "LBP")} · ${usd % q === 0n ? "" : "≈ "}${formatMoney(usd / q, "USD")} each`;
+  }
+  const total = BigInt(l.lineTotalMinor);
   return `${total % q === 0n ? "" : "≈ "}${fmt(total / q)} each`;
 }
 
@@ -54,7 +62,11 @@ export function GuestApp({ view }: { view: GuestView }) {
     setOptimistic({});
   }, [view.version]);
 
-  const fmt = useCallback((n: bigint) => formatMoney(n, view.outing.currency), [view.outing.currency]);
+  // Dollars with LBP right next to them (bills are always in USD).
+  const fmt = useCallback(
+    (n: bigint) => (view.outing.currency === "USD" ? dualText(n, view.rate) : formatMoney(n, view.outing.currency)),
+    [view.outing.currency, view.rate],
+  );
   const locked = view.outing.status !== "open" && view.outing.status !== "reopened";
   const me = view.me.id;
   const lineById = useMemo(() => new Map(view.lines.map((l) => [l.id, l])), [view.lines]);
@@ -93,7 +105,6 @@ export function GuestApp({ view }: { view: GuestView }) {
   }
 
   const bill = view.bill;
-  const owes = bill ? fmt(BigInt(bill.owes)) : "—";
 
   return (
     <div className="flex-1 pb-28">
@@ -109,7 +120,14 @@ export function GuestApp({ view }: { view: GuestView }) {
             onClick={() => setBillOpen(true)}
             className="shrink-0 rounded-full bg-navy-900 px-4 py-2 text-sm font-medium text-white"
           >
-            {view.me.isBirthday ? "🎂 My bill" : <>My bill {view.billIsFinal ? "" : "≈ "}<span className="money">{owes}</span></>}
+            {view.me.isBirthday ? (
+              "🎂 My bill"
+            ) : (
+              <span className="flex items-center gap-2">
+                <span>My bill{view.billIsFinal ? "" : " ≈"}</span>
+                {bill ? <Dual stacked usd={bill.owes} rate={view.rate} className="[&_span]:text-white" /> : "—"}
+              </span>
+            )}
           </button>
         </div>
       </header>
@@ -252,6 +270,7 @@ export function GuestApp({ view }: { view: GuestView }) {
             isFinal={view.billIsFinal}
             tipPercent={bpToPercent(view.outing.tipRateBp)}
             name={view.me.displayName}
+            rate={view.rate}
           />
         ) : (
           <p className="text-gray-600">Your bill will appear here.</p>
@@ -265,6 +284,7 @@ export function GuestApp({ view }: { view: GuestView }) {
               name={view.me.displayName}
               lineNames={bill.lineNames ?? lineNames}
               tipPercent={bpToPercent(view.outing.tipRateBp)}
+              rate={view.rate}
             />
           </div>
         )}

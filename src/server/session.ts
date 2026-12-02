@@ -6,7 +6,7 @@ import { randomToken, sha256 } from "./crypto";
 import { db } from "./db";
 import { FsError } from "./errors";
 
-const SESSION_DAYS = 7;
+const SESSION_DAYS = 60; // no PIN: a phone stays signed in through dinner and paying back
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export const isUuid = (s: string) => UUID.test(s);
@@ -29,7 +29,7 @@ export async function setOrganizerCookie(outingId: string, token: string) {
     secure: process.env.NODE_ENV === "production",
     sameSite: "lax",
     path: "/",
-    maxAge: 30 * 24 * 3600, // the DB expiry (7 days, sliding) is authoritative
+    maxAge: SESSION_DAYS * 24 * 3600, // the DB expiry (sliding) is authoritative
   });
 }
 

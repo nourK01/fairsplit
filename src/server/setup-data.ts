@@ -32,6 +32,9 @@ export interface SetupData {
   receipt: {
     status: "draft" | "confirmed";
     printedTotalMinor: string | null;
+    /** What the receipt is printed in, and its printed amounts in that currency. */
+    printedCurrency: Currency | null;
+    original: { currency: Currency; printedTotal: string | null; adjustments: string[] } | null;
     lines: {
       id: string;
       name: string;
@@ -83,7 +86,7 @@ export async function loadSetup(outingId: string): Promise<SetupData> {
     must(
       db()
         .from("receipt")
-        .select("id, status, printed_total_minor::text")
+        .select("id, status, printed_total_minor::text, printed_currency, ocr_raw")
         .eq("outing_id", outingId)
         .single(),
     ),
@@ -96,7 +99,13 @@ export async function loadSetup(outingId: string): Promise<SetupData> {
         .maybeSingle(),
     ),
   ]);
-  const rec = receipt as unknown as { id: string; status: "draft" | "confirmed"; printed_total_minor: string | null };
+  const rec = receipt as unknown as {
+    id: string;
+    status: "draft" | "confirmed";
+    printed_total_minor: string | null;
+    printed_currency: Currency | null;
+    ocr_raw: { original?: { currency: Currency; printedTotal: string | null; adjustments: string[] } } | null;
+  };
 
   const [lines, adjustments] = await Promise.all([
     must(
@@ -145,6 +154,8 @@ export async function loadSetup(outingId: string): Promise<SetupData> {
     receipt: {
       status: rec.status,
       printedTotalMinor: rec.printed_total_minor,
+      printedCurrency: rec.printed_currency,
+      original: rec.ocr_raw?.original ?? null,
       lines: (lines as unknown as Record<string, unknown>[]).map((l) => ({
         id: l.id as string,
         name: l.name as string,

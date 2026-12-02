@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState, useTransition } from "react";
+import { dualText } from "@/lib/dual";
 import { formatMoney, toDecimalString } from "@/lib/engine/money";
 import {
   addPerson,
@@ -14,8 +15,10 @@ import {
   setFlags,
   voidPayment,
 } from "@/server/actions/organizer";
+import { newOrganizerLink } from "@/server/actions/setup";
 import type { Dashboard, DashboardIssue, PersonRow } from "@/server/dashboard-data";
 import { CopyButton } from "../CopyButton";
+import { Dual } from "../Dual";
 import { Sheet } from "../Sheet";
 import { useLiveRefresh } from "../useLiveRefresh";
 import { Badge, Button, Card, cx, Field, inputClass, Notice } from "../ui";
@@ -36,8 +39,17 @@ export function DashboardApp({ data, guestLink }: { data: Dashboard; guestLink: 
   const [paymentFor, setPaymentFor] = useState<PersonRow | null>(null);
   const [reopenOpen, setReopenOpen] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
+  const [organizerLink, setOrganizerLink] = useState<string | null>(null);
 
-  const fmt = useCallback((s: string | bigint) => formatMoney(typeof s === "bigint" ? s : BigInt(s), data.outing.currency), [data.outing.currency]);
+  const rate = data.outing.rate?.rate ?? null;
+  // Dollars with LBP right next to them.
+  const fmt = useCallback(
+    (s: string | bigint) => {
+      const v = typeof s === "bigint" ? s : BigInt(s);
+      return data.outing.currency === "USD" ? dualText(v, rate) : formatMoney(v, data.outing.currency);
+    },
+    [data.outing.currency, rate],
+  );
   const blocking = data.issues.filter((i) => i.blocking);
   const attending = data.people.filter((p) => p.attended);
 
@@ -102,15 +114,42 @@ export function DashboardApp({ data, guestLink }: { data: Dashboard; guestLink: 
         )}
         {isFinal && (
           <div className="grid grid-cols-3 gap-2 text-center">
-            <Stat label="Expected" value={fmt(money.expected)} />
-            <Stat label="Collected" value={fmt(money.collected)} />
-            <Stat label="Outstanding" value={fmt(money.outstanding)} tone={money.outstanding === 0n ? "success" : undefined} />
+            <Stat label="Expected" value={<Dual stacked usd={money.expected} rate={rate} />} />
+            <Stat label="Collected" value={<Dual stacked usd={money.collected} rate={rate} />} />
+            <Stat label="Outstanding" value={<Dual stacked usd={money.outstanding} rate={rate} />} tone={money.outstanding === 0n ? "success" : undefined} />
           </div>
         )}
         <details className="text-sm">
           <summary className="cursor-pointer font-medium text-blue-600">Guest link</summary>
           <p className="mt-2 break-all rounded-[10px] bg-gray-50 px-3 py-2">{guestLink}</p>
           <div className="mt-2"><CopyButton text={guestLink} label="Copy link" /></div>
+        </details>
+        <details className="text-sm">
+          <summary className="cursor-pointer font-medium text-blue-600">Organizer link for another phone</summary>
+          <p className="mt-2 text-gray-600">
+            Makes a new private organizer link. The old one stops working. Keep it to yourself; it opens this dashboard.
+          </p>
+          {organizerLink ? (
+            <>
+              <p className="mt-2 break-all rounded-[10px] bg-gray-50 px-3 py-2">{organizerLink}</p>
+              <div className="mt-2"><CopyButton text={organizerLink} label="Copy organizer link" /></div>
+            </>
+          ) : (
+            <Button
+              variant="secondary"
+              className="mt-2"
+              disabled={pending}
+              onClick={() =>
+                start(async () => {
+                  const res = await newOrganizerLink(data.outing.id);
+                  if (res.ok) setOrganizerLink(res.organizerLink);
+                  else setError(res.error);
+                })
+              }
+            >
+              Make a new organizer link
+            </Button>
+          )}
         </details>
       </Card>
 
@@ -319,7 +358,7 @@ export function DashboardApp({ data, guestLink }: { data: Dashboard; guestLink: 
   );
 }
 
-function Stat({ label, value, tone }: { label: string; value: string; tone?: "success" }) {
+function Stat({ label, value, tone }: { label: string; value: React.ReactNode; tone?: "success" }) {
   return (
     <div className="rounded-[10px] bg-gray-50 px-2 py-2">
       <p className="text-xs text-gray-600">{label}</p>

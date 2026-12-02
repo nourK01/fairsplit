@@ -23,6 +23,7 @@ export default async function FinalizePage({ params }: PageProps<"/o/[outingId]/
       outingId={outingId}
       version={state.version}
       currency={state.currency}
+      rate={state.rate?.rate ?? null}
       blocking={dashboard.issues.filter((i) => i.blocking)}
       warnings={dashboard.issues.filter((i) => !i.blocking && (i.kind === "not_joined" || i.kind === "unacknowledged"))}
       totals={{

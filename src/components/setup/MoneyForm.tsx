@@ -4,7 +4,9 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { SUGGESTED_LBP_PER_USD } from "@/lib/config";
 import { convert, formatRate, parseRate } from "@/lib/engine/currency";
+import { dualText } from "@/lib/dual";
 import { formatMoney, roundDiv } from "@/lib/engine/money";
+import { Dual } from "../Dual";
 import { bpToPercent, percentToBp } from "@/lib/setup-schemas";
 import { confirmRate, saveMoney } from "@/server/actions/setup";
 import type { SetupData } from "@/server/setup-data";
@@ -30,9 +32,8 @@ export function MoneyForm({ data }: { data: SetupData }) {
   );
 
   const cakeMinor = BigInt(data.outing.cakeAmountMinor);
-  const needsRate =
-    data.receipt.lines.some((l) => l.origCurrency !== currency) ||
-    (data.outing.cakeSource === "separate" && cakeMinor > 0n && data.outing.cakeCurrency !== currency);
+  // Always confirmed: every amount is shown in dollars with LBP next to it.
+  const needsRate = true;
   const [rate, setRate] = useState(data.rate ?? SUGGESTED_LBP_PER_USD);
   const parsedRate = parseRate(rate);
 
@@ -76,7 +77,7 @@ export function MoneyForm({ data }: { data: SetupData }) {
           htmlFor="tip"
           hint={
             tipTotal !== null
-              ? `About ${formatMoney(tipTotal, currency)} in total, split by what each person ordered. Not added to the cake.`
+              ? `About ${dualText(tipTotal, parsedRate ? rate : null)} in total, split by what each person ordered. Not added to the cake.`
               : "Split by what each person ordered. Not added to the cake."
           }
           error={tip && tipBp === null ? "Use a number like 10 or 12.5." : null}
@@ -89,7 +90,7 @@ export function MoneyForm({ data }: { data: SetupData }) {
         {existingService.length > 0 && tipBp !== 0 && (
           <Notice tone="warning">
             The receipt already includes{" "}
-            {existingService.map((a) => `${a.label.toLowerCase()} (${formatMoney(BigInt(a.amountMinor), currency)})`).join(" and ")}.
+            {existingService.map((a) => `${a.label.toLowerCase()} (${dualText(BigInt(a.amountMinor), data.rate)})`).join(" and ")}.
             FairSplit will add this {tip || 0}% tip on top. Set it to 0 if you don&apos;t want both.
           </Notice>
         )}
@@ -101,7 +102,7 @@ export function MoneyForm({ data }: { data: SetupData }) {
           {additive.map((a) => (
             <fieldset key={a.id} className="space-y-2">
               <legend className="text-sm font-medium">
-                {a.label} · <span className="money">{formatMoney(BigInt(a.amountMinor), currency)}</span>
+                {a.label} · <Dual usd={a.amountMinor} rate={parsedRate ? rate : null} />
               </legend>
               <div className="grid grid-cols-2 gap-2">
                 {(
@@ -133,9 +134,9 @@ export function MoneyForm({ data }: { data: SetupData }) {
       {needsRate && (
         <Card className="space-y-3">
           <Field
-            label="Exchange rate"
+            label="Dollar rate"
             htmlFor="rate"
-            hint={parsedRate ? `${formatRate(parsedRate)}` : undefined}
+            hint={parsedRate ? `${formatRate(parsedRate)} · used to show LBP next to every dollar amount` : undefined}
             error={rate && !parsedRate ? "Enter LBP per 1 USD, e.g. 89000." : null}
           >
             <div className="flex items-center gap-2">

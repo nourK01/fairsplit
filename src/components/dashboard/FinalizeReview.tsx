@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
+import { dualText } from "@/lib/dual";
 import { type Currency, formatMoney } from "@/lib/engine/money";
 import { finalize } from "@/server/actions/organizer";
 import type { DashboardIssue } from "@/server/dashboard-data";
@@ -29,6 +30,7 @@ export function FinalizeReview({
   warnings,
   totals,
   people,
+  rate,
 }: {
   outingId: string;
   version: number;
@@ -37,12 +39,13 @@ export function FinalizeReview({
   warnings: DashboardIssue[];
   totals: { restaurantTotal: string; tipTotal: string; cakeTotal: string; roundingSurplus: string; expectedTotal: string; obligationsTotal: string; tipPercent: number };
   people: { id: string; name: string; bill: BillData; previous: string | null; paid: string }[];
+  rate: string | null;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [error, setError] = useState<string | null>(null);
   const [checked, setChecked] = useState(warnings.length === 0);
-  const fmt = (s: string) => formatMoney(BigInt(s), currency);
+  const fmt = (s: string) => (currency === "USD" ? dualText(BigInt(s), rate) : formatMoney(BigInt(s), currency));
   const ready = blocking.length === 0;
   const reconciled = totals.expectedTotal === totals.obligationsTotal;
 

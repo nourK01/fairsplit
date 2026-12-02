@@ -1,14 +1,7 @@
-import { RecoverForm } from "@/components/auth/OrganizerAccess";
-import { PageShell, StepTitle } from "@/components/ui";
+import { redirect } from "next/navigation";
 
-export const metadata = { title: "Reset PIN · FairSplit" };
-
+// PINs were removed: the organizer link alone opens the outing.
 export default async function RecoverPage({ params }: PageProps<"/o/[outingId]/recover">) {
   const { outingId } = await params;
-  return (
-    <PageShell>
-      <StepTitle eyebrow="Organizer" title="Set a new PIN" intro="Use the recovery code you saved when you shared the outing." />
-      <RecoverForm outingId={outingId} />
-    </PageShell>
-  );
+  redirect(`/o/${outingId}/login`);
 }

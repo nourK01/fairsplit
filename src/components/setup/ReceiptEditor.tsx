@@ -11,6 +11,7 @@ import type { SetupData } from "@/server/setup-data";
 import type { ParsedReceipt } from "@/lib/receipt-parser";
 import { ActionBar, Badge, Button, Card, cx, Field, inputClass, Notice } from "../ui";
 import { ReceiptScanner } from "./ReceiptScanner";
+import { Dual } from "../Dual";
 import { stepHref } from "./steps";
 
 type Category = LineInput["category"];
@@ -78,7 +79,11 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
 
-  const [currency, setCurrency] = useState<Currency>(data.outing.accountingCurrency);
+  // `currency` here = what the receipt is printed in. Bills are always in USD.
+  const original = data.receipt.original;
+  const [currency, setCurrency] = useState<Currency>(
+    data.receipt.printedCurrency ?? original?.currency ?? data.outing.accountingCurrency,
+  );
   const [lines, setLines] = useState<LineRow[]>(() =>
     data.receipt.lines.length
       ? data.receipt.lines.map((l) => {
@@ -99,21 +104,33 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
       : [emptyLine(data.outing.accountingCurrency)],
   );
   const [adjustments, setAdjustments] = useState<AdjRow[]>(() =>
-    data.receipt.adjustments.map((a) => ({
-      key: key(),
-      kind: a.kind,
-      label: a.label,
-      amount: toDecimalString(abs(BigInt(a.amountMinor)), data.outing.accountingCurrency),
-      includedInPrices: a.treatment === "included_in_prices",
-      rule: a.rule === "equal" ? "equal" : "proportional",
-    })),
+    data.receipt.adjustments.map((a, i) => {
+      // show charges in the currency they were printed in
+      const orig = original?.adjustments[i];
+      return {
+        key: key(),
+        kind: a.kind,
+        label: a.label,
+        amount:
+          orig !== undefined && original
+            ? toDecimalString(abs(BigInt(orig)), original.currency)
+            : toDecimalString(abs(BigInt(a.amountMinor)), data.outing.accountingCurrency),
+        includedInPrices: a.treatment === "included_in_prices",
+        rule: a.rule === "equal" ? "equal" : "proportional",
+      };
+    }),
   );
   const [printedTotal, setPrintedTotal] = useState(
-    data.receipt.printedTotalMinor === null
-      ? ""
-      : toDecimalString(BigInt(data.receipt.printedTotalMinor), data.outing.accountingCurrency),
+    original?.printedTotal != null
+      ? toDecimalString(BigInt(original.printedTotal), original.currency)
+      : data.receipt.printedTotalMinor === null
+        ? ""
+        : toDecimalString(BigInt(data.receipt.printedTotalMinor), data.outing.accountingCurrency),
   );
-  const [mixed, setMixed] = useState(() => data.receipt.lines.some((l) => l.origCurrency !== data.outing.accountingCurrency));
+  const [mixed, setMixed] = useState(() => {
+    const printedIn = data.receipt.printedCurrency ?? original?.currency ?? data.outing.accountingCurrency;
+    return data.receipt.lines.some((l) => l.origCurrency !== printedIn);
+  });
   const [rate, setRate] = useState(data.rate ?? SUGGESTED_LBP_PER_USD);
   const [savedRate, setSavedRate] = useState(data.rate);
   const [scanNote, setScanNote] = useState<string | null>(null);
@@ -151,6 +168,8 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
       })),
     );
     if (r.printedTotal) setPrintedTotal(r.printedTotal);
+    // Use the shop's own printed rate ("Our Exchange Rate is LBP 89,500") as the suggestion.
+    if (r.exchangeRate) setRate(r.exchangeRate);
     const flagged = r.lines.filter((l) => l.flagged).length;
     setScanNote(
       `Found ${r.lines.length} item${r.lines.length === 1 ? "" : "s"}${flagged ? `, ${flagged} highlighted to check` : ""}. ` +
@@ -244,7 +263,7 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
   }
 
   async function ensureRate(): Promise<boolean> {
-    const needed = mixed && lines.some((l) => l.currency !== currency);
+    const needed = currency === "LBP" || (mixed && lines.some((l) => l.currency === "LBP"));
     if (!needed || rateConfirmed) return true;
     const res = await confirmRate(outingId, rate);
     if (!res.ok) { setError(res.error); return false; }
@@ -283,7 +302,10 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
   if (locked) {
     return (
       <div className="space-y-4">
-        <Notice tone="success">✓ Receipt confirmed — it matches the printed total of {formatMoney(check.printed ?? 0n, currency)}.</Notice>
+        <Notice tone="success">
+          ✓ Receipt confirmed. It matches the printed total of{" "}
+          <Dual usd={data.receipt.printedTotalMinor ?? "0"} rate={savedRate} lbp={original?.currency === "LBP" ? original.printedTotal : null} />.
+        </Notice>
         <Card className="divide-y divide-gray-200 p-0">
           {data.receipt.lines.map((l) => (
             <div key={l.id} className="flex items-baseline justify-between gap-3 px-4 py-3">
@@ -291,13 +313,13 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
                 <p className="truncate font-medium" dir="auto">{l.isCake ? "🎂 " : ""}{l.name}</p>
                 <p className="text-sm text-gray-600">× {l.quantity}</p>
               </div>
-              <p className="money shrink-0">{formatMoney(BigInt(l.lineTotalMinor), currency)}</p>
+              <Dual stacked usd={l.lineTotalMinor} rate={savedRate} lbp={l.origCurrency === "LBP" ? l.origLineTotalMinor : null} />
             </div>
           ))}
-          {data.receipt.adjustments.map((a) => (
+          {data.receipt.adjustments.map((a, i) => (
             <div key={a.id} className="flex items-baseline justify-between gap-3 px-4 py-3 text-gray-600">
               <p>{a.label}{a.treatment === "included_in_prices" ? " (included in prices)" : ""}</p>
-              <p className="money">{formatMoney(BigInt(a.amountMinor), currency)}</p>
+              <Dual stacked usd={a.amountMinor} rate={savedRate} lbp={original?.currency === "LBP" ? (original.adjustments[i] ?? null) : null} />
             </div>
           ))}
         </Card>
@@ -346,7 +368,7 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
       {scanner}
 
       <Card className="space-y-3">
-        <Field label="Receipt currency" hint="The currency the restaurant total is printed in.">
+        <Field label="Receipt printed in" hint="Everyone's bill is in US dollars. LBP amounts are converted at the rate below and shown next to the dollars.">
           <div className="grid grid-cols-2 gap-2" role="radiogroup" aria-label="Receipt currency">
             {(["USD", "LBP"] as Currency[]).map((c) => (
               <button
@@ -380,11 +402,11 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
           />
           Some prices are in {otherCurrency === "LBP" ? "Lebanese pounds" : "US dollars"}
         </label>
-        {mixed && (
+        {(currency === "LBP" || mixed) && (
           <Field
-            label="Exchange rate"
+            label="Dollar rate"
             htmlFor="rate"
-            hint={parsedRate ? `${formatRate(parsedRate)} · confirm it matches what the restaurant used.` : undefined}
+            hint={parsedRate ? `${formatRate(parsedRate)} · use the rate printed on the receipt if there is one.` : undefined}
             error={rate && !parsedRate ? "Enter LBP per 1 USD, e.g. 89000." : null}
           >
             <div className="flex items-center gap-2">
@@ -496,9 +518,10 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
                   🎂 This is the birthday cake
                 </label>
               </div>
-              {mixed && l.currency !== currency && parsedRate && parseMoney(l.lineTotal, l.currency) !== null && (
-                <p className="text-sm text-gray-600">
-                  = {formatMoney(convert(parseMoney(l.lineTotal, l.currency)!, l.currency, currency, parsedRate).amount, currency)}
+              {l.currency === "LBP" && parsedRate && parseMoney(l.lineTotal, "LBP") !== null && (
+                <p className="money text-sm text-gray-600">
+                  {formatMoney(parseMoney(l.lineTotal, "LBP")!, "LBP")} ≈{" "}
+                  <strong className="text-navy-900">{formatMoney(convert(parseMoney(l.lineTotal, "LBP")!, "LBP", "USD", parsedRate).amount, "USD")}</strong>
                 </p>
               )}
             </Card>
@@ -577,6 +600,13 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
             onChange={(e) => setPrintedTotal(e.target.value)}
           />
         </Field>
+        {currency === "LBP" && parsedRate && check.printed !== null && (
+          <p className="money text-sm text-gray-600">
+            {formatMoney(check.printed, "LBP")} ={" "}
+            <strong className="text-navy-900">{formatMoney(convert(check.printed, "LBP", "USD", parsedRate).amount, "USD")}</strong> at{" "}
+            {formatRate(parsedRate).replace("1 USD = ", "")}
+          </p>
+        )}
         <Notice tone={status.tone}>{status.text}</Notice>
         {check.diff !== null && check.diff !== 0n && !check.incomplete && (
           <Button variant="ghost" className="px-2" onClick={addDifference}>

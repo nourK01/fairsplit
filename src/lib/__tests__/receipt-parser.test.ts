@@ -1,7 +1,43 @@
+import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { parseReceiptText } from "../receipt-parser";
 
 describe("receipt parser", () => {
+  it("reads a real Stories Coffee photo (Tesseract OCR, with photo noise)", () => {
+    const r = parseReceiptText(readFileSync(`${__dirname}/fixtures-stories-tesseract.txt`, "utf8"));
+    expect(r.currency).toBe("LBP");
+    expect(r.lines.map((l) => [l.name, l.quantity, l.lineTotal])).toEqual([
+      ["SPANISH LATTE REGULA", 1, "550000"],
+      ["AMERICANO REGULAR", 1, "350000"],
+    ]);
+    expect(r.adjustments).toEqual([]); // VAT is in the summary after TOTAL: already included
+    expect(r.printedTotal).toBe("900000");
+    expect(r.exchangeRate).toBe("89500");
+  });
+
+  it("reads the same receipt in OCR.space's table layout", () => {
+    const r = parseReceiptText(
+      [
+        "Stories Coffee", "Zalka", "81 100 462", "VAT # 3812294-601",
+        "Slip:\t00000T1002000051627", "Staff:\tMekhayel\tTrans:\t51593", "Date:\t02/12/26 14:36",
+        "Description\tAmount",
+        "SPANISH LATTE REGULA\t550,000.00\t*", "Espresso House Blend", "1 @ 0.00\t0.00\t*",
+        "Skimmed Milk (1BOX=1", "1 @ 0.00\t0.00",
+        "AMERICANO REGULAR\t350,000.00\t*", "Espresso House Blend", "1 @ 0.00\t0.00\t*",
+        "Total LBP\t900,000.00", "Cash (USD)\t-900,000.00", "USDPOS -10.06 @ 89,463.221",
+        "VAT%\tNet.Amt\tVAT\tAmount", "*\t11\t810,810.81\t89,189.19\t900,000.00",
+        "Our Exchange Rate is LBP 89,500", "Thinnks Ventures L.L.C. Single Person", "Thank You",
+      ].join("\r\n"),
+    );
+    expect(r.currency).toBe("LBP");
+    expect(r.lines.map((l) => [l.name, l.lineTotal])).toEqual([
+      ["SPANISH LATTE REGULA", "550000"],
+      ["AMERICANO REGULAR", "350000"],
+    ]);
+    expect(r.printedTotal).toBe("900000");
+    expect(r.exchangeRate).toBe("89500");
+  });
+
   it("reads a typical USD receipt (plan Example 1)", () => {
     const r = parseReceiptText(`
       EM SHERIF
