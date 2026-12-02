@@ -1,25 +1,38 @@
 import { notFound } from "next/navigation";
-import { Card, PageShell, StepTitle } from "@/components/ui";
-import { loadPublicOuting } from "@/server/setup-data";
+import { GuestApp } from "@/components/guest/GuestApp";
+import { JoinScreen } from "@/components/guest/JoinScreen";
+import { FsError } from "@/server/errors";
+import { currentGuest, getRequestNonce, outingIdForSlug } from "@/server/guest-session";
+import { buildGuestView, joinList } from "@/server/guest-view";
+import { loadState } from "@/server/state";
 
-export const metadata = { title: "Join · FairSplit", robots: { index: false } };
+export const metadata = { title: "FairSplit", robots: { index: false } };
 
-// Rendered per request: the outing's status and items must always be current.
+// Rendered per request: items, availability and bills must always be current.
 export const instant = false;
 
-// Placeholder guest page (M3). Joining and claiming arrive in M5.
-export default async function GuestJoin({ params }: PageProps<"/j/[slug]">) {
+export default async function GuestPage({ params }: PageProps<"/j/[slug]">) {
   const { slug } = await params;
-  const outing = await loadPublicOuting(slug);
-  if (!outing) notFound();
-  return (
-    <PageShell>
-      <StepTitle eyebrow="You're invited to split the bill" title={`🎂 ${outing.title}`} intro={outing.place_name || undefined} />
-      <Card>
-        <p className="text-gray-600">
-          Picking your items opens here soon. Keep this link. You&apos;ll use it to tap your name and choose what you ordered.
-        </p>
-      </Card>
-    </PageShell>
-  );
+  let outingId: string;
+  try {
+    outingId = await outingIdForSlug(slug);
+  } catch (e) {
+    if (e instanceof FsError) notFound();
+    throw e;
+  }
+  const [state, participantId] = await Promise.all([loadState(outingId), currentGuest(outingId)]);
+  if (!state) notFound();
+
+  if (!participantId) {
+    return (
+      <JoinScreen
+        slug={slug}
+        title={state.title}
+        place={state.place_name}
+        people={joinList(state)}
+        waitingForApproval={(await getRequestNonce(outingId)) !== null}
+      />
+    );
+  }
+  return <GuestApp view={await buildGuestView(state, participantId)} />;
 }
