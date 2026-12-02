@@ -69,6 +69,21 @@ describe("receipt parser", () => {
     expect(r.skipped).toContain("VAT 11%");
   });
 
+  it("reads OCR.space table output exactly as the live API returns it", () => {
+    const r = parseReceiptText(
+      "EM SHERIF\t\r\n2 Grilled Chicken\t18.00\t36.00\t\r\n3 x Lemonade\t5.00\t15.00\t\r\nShisha\t15.00\t\r\nBurger\t14.00\t\r\nService\t8.00\t\r\nTOTAL\t88.00",
+    );
+    expect(r.currency).toBe("USD");
+    expect(r.lines.map((l) => [l.name, l.quantity, l.unitPrice, l.lineTotal, l.flagged])).toEqual([
+      ["Grilled Chicken", 2, "18.00", "36.00", false],
+      ["Lemonade", 3, "5.00", "15.00", false],
+      ["Shisha", 1, "15.00", "15.00", false],
+      ["Burger", 1, "14.00", "14.00", false],
+    ]);
+    expect(r.adjustments).toEqual([{ kind: "service_charge", label: "Service charge", amount: "8.00" }]);
+    expect(r.printedTotal).toBe("88.00");
+  });
+
   it("keeps junk out of items and reports it", () => {
     const r = parseReceiptText("Tel: 01 234 567\nCashier: Rami\nInvoice #4821\nCash 100.00\nChange 12.00\nTotal 88.00 $");
     expect(r.lines).toEqual([]);
