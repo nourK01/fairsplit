@@ -46,3 +46,7 @@ next-env.d.ts
 
 # Tesseract language data downloaded by local OCR runs
 *.traineddata
+
+# demo-film fixture output (holds the demo organizer key)
+film/.demo.json
+film/raw/
