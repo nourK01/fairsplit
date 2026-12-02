@@ -1,5 +1,7 @@
 # FairSplit
 
+**Live:** https://fairsplit-eight.vercel.app (Vercel, fra1)
+
 Split birthday dinner bills fairly: each guest pays for what they ordered,
 plus an equal share of the birthday guests' meals and the cake.
 
