@@ -1,5 +1,6 @@
 import "server-only";
 import type { Currency } from "@/lib/engine/money";
+import { itemName } from "@/lib/names";
 import type { EngineIssue } from "@/lib/engine/types";
 import { db, must } from "./db";
 import { type BillData, compute, type OutingState, toBillData } from "./state";
@@ -88,7 +89,7 @@ function engineMessage(i: EngineIssue): string {
 
 export async function loadDashboard(state: OutingState): Promise<Dashboard> {
   const nameOf = new Map(state.participants.map((p) => [p.id, p.display_name]));
-  const lineName = new Map(state.lines.map((l) => [l.id, l.name]));
+  const lineName = new Map(state.lines.map((l) => [l.id, itemName(l.name)]));
   const estimate = compute(state, "estimate");
   const estimateOf = new Map(estimate.participants.map((p) => [p.participantId, toBillData(p)]));
 
@@ -164,7 +165,7 @@ export async function loadDashboard(state: OutingState): Promise<Dashboard> {
         kind: "unclaimed",
         blocking: true,
         lineId: l.id,
-        lineName: l.name,
+        lineName: itemName(l.name),
         units: unclaimed,
         available: l.quantity - l.allocated_units - l.reserved_units,
       });
@@ -195,7 +196,7 @@ export async function loadDashboard(state: OutingState): Promise<Dashboard> {
   }
   const withItems = new Set(state.allocations.flatMap((a) => a.members.map((m) => m.participant_id)));
   for (const p of state.participants) {
-    if (p.attended && !p.joined && !withItems.has(p.id) && p.progress === "invited") {
+    if (p.attended && !p.is_birthday && !p.joined && !withItems.has(p.id) && p.progress === "invited") {
       issues.push({ kind: "not_joined", blocking: false, participantId: p.id, name: p.display_name });
     }
   }

@@ -1,7 +1,7 @@
 import "server-only";
 import type { Currency } from "@/lib/engine/money";
 import { db } from "./db";
-import { type BillData, compute, type OutingState, toBillData } from "./state";
+import type { BillData, OutingState } from "./state";
 
 /** Everything one guest may see. Built on the server from the full state. */
 export interface GuestView {
@@ -37,6 +37,7 @@ export interface GuestView {
   }[];
   /** People I can share with (attending, not me). Names only. */
   people: { id: string; name: string; isBirthday: boolean }[];
+  /** Only set once the organizer has finalized: guests never see estimates. */
   bill: BillData | null;
   billIsFinal: boolean;
   /** Context for "this is an estimate" messaging. */
@@ -91,11 +92,8 @@ export async function buildGuestView(state: OutingState, participantId: string):
       billIsFinal = true;
     }
   }
-  if (!bill) {
-    const result = compute(state, "estimate");
-    const mine = result.participants.find((p) => p.participantId === participantId);
-    bill = mine ? toBillData(mine) : null;
-  }
+  // No estimates for guests: an early total (before birthday and shared items are
+  // settled) looks like a final bill. Guests only ever get the finalized one.
 
   return {
     slug: state.public_slug,

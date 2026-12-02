@@ -5,12 +5,14 @@ import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { dualText } from "@/lib/dual";
 import { type Currency, formatMoney } from "@/lib/engine/money";
+import { itemName } from "@/lib/names";
 import { finalize } from "@/server/actions/organizer";
 import type { DashboardIssue } from "@/server/dashboard-data";
 import type { BillData } from "@/server/state";
 import { ActionBar, Button, Card, Notice, PageShell, StepTitle } from "../ui";
 
-function describe(i: DashboardIssue): string {
+function describe(issue: DashboardIssue): string {
+  const i = "lineName" in issue ? { ...issue, lineName: itemName(issue.lineName) } : issue;
   switch (i.kind) {
     case "unclaimed": return `${i.units} ${i.lineName} still unclaimed.`;
     case "pending_share": return i.declinedBy.length ? `${i.declinedBy.join(", ")} declined the shared ${i.lineName}.` : `${i.waitingFor.join(", ")} hasn't confirmed the shared ${i.lineName}.`;
@@ -78,7 +80,7 @@ export function FinalizeReview({
         <Card className="space-y-1.5">
           <h2 className="mb-1 font-semibold">Where the money comes from</h2>
           <Row label="Restaurant receipt" value={fmt(totals.restaurantTotal)} />
-          <Row label={`Extra tip (${totals.tipPercent}%)`} value={fmt(totals.tipTotal)} />
+          <Row label={`Tip (${totals.tipPercent}%)`} value={fmt(totals.tipTotal)} />
           {totals.cakeTotal !== "0" && <Row label="Cake" value={fmt(totals.cakeTotal)} />}
           {totals.roundingSurplus !== "0" && <Row label="Rounding (added to tip)" value={fmt(totals.roundingSurplus)} />}
           <div className="border-t border-gray-200 pt-1.5">

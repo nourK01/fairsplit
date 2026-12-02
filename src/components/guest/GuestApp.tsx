@@ -116,17 +116,18 @@ export function GuestApp({ view }: { view: GuestView }) {
   const first = view.me.displayName.split(" ")[0];
   const lbpOwed = bill && view.outing.currency === "USD" && BigInt(bill.owes) !== 0n ? lbpFor(BigInt(bill.owes), view.rate) : null;
 
-  /** "I'm done": save it, then show the bill right away. */
+  /** "I'm done": save it and show the "you're all set" card. No total until the organizer finalizes. */
   function finish() {
     setError(null);
     start(async () => {
       const res = await markDone(view.slug, true);
       if (!res.ok) return setError(res.error);
-      setBillOpen(true);
       window.scrollTo({ top: 0, behavior: "smooth" });
       router.refresh();
     });
   }
+  const pickedSomething = view.lines.some((l) => l.mySoloUnits > 0) || view.shares.length > 0;
+  const finalBill = view.billIsFinal && bill ? bill : null;
 
   return (
     <div className="flex-1 pb-28">
@@ -144,33 +145,40 @@ export function GuestApp({ view }: { view: GuestView }) {
       <main className="mx-auto w-full max-w-md space-y-4 px-4 pt-4">
         {offline && <Notice tone="warning">You&apos;re offline. Numbers may be out of date.</Notice>}
 
-        {/* ---- the big "here's what you owe" card once you're done or the bill is final */}
-        {(view.me.done || locked) && bill && (
-          <section className="rounded-[16px] bg-navy-900 p-5 text-white" aria-label="Your bill">
+        {/* ---- final bill: only once the organizer has checked and finalized everything */}
+        {finalBill && (
+          <section className="rounded-[16px] bg-navy-900 p-5 text-white" aria-label="Your final bill">
             <p className="text-sm font-medium text-white/80">
-              {view.me.isBirthday
-                ? "🎂 It's your birthday"
-                : view.billIsFinal
-                  ? "✓ Your final bill is ready"
-                  : locked
-                    ? "The organizer is finishing the bill"
-                    : `✓ You're all set, ${first}`}
+              {finalBill.isBirthday ? "🎂 It's your birthday" : "✓ Your final bill is ready"}
             </p>
-            {view.me.isBirthday ? (
+            {finalBill.isBirthday ? (
               <p className="mt-2 text-2xl font-bold">You don&apos;t pay anything tonight</p>
             ) : (
               <div className="money mt-2">
-                <p className="text-sm text-white/80">{view.billIsFinal ? "You owe" : "You owe about"}</p>
-                <p className="text-4xl font-bold tracking-tight">{formatMoney(BigInt(bill.owes), "USD")}</p>
+                <p className="text-sm text-white/80">You owe</p>
+                <p className="text-4xl font-bold tracking-tight">{formatMoney(BigInt(finalBill.owes), "USD")}</p>
                 {lbpOwed !== null && <p className="text-white/80">≈ {formatMoney(lbpOwed, "LBP")}</p>}
               </div>
             )}
             <Button variant="secondary" className="mt-4 w-full border-0" onClick={() => setBillOpen(true)}>
-              {view.billIsFinal ? "See my final bill" : "See my bill"}
+              See my final bill
             </Button>
-            {!view.billIsFinal && !locked && (
-              <p className="mt-3 text-center text-xs text-white/70">It may change a little until the organizer finalizes it.</p>
+          </section>
+        )}
+
+        {/* ---- before that: no numbers, just "you're done, we'll tell you" */}
+        {!finalBill && (view.me.done || locked) && (
+          <section className="rounded-[16px] bg-navy-900 p-5 text-white" aria-label="Your bill">
+            <p className="text-lg font-semibold">
+              {view.me.isBirthday ? "🎂 Happy birthday! You don't pay anything tonight." : `✓ You're all set, ${first}`}
+            </p>
+            {!view.me.isBirthday && (
+              <p className="mt-2 text-white/80">
+                Your total will appear here once the organizer has checked everything: shared items, the birthday
+                guest&apos;s share and the tip. Keep this link to see it.
+              </p>
             )}
+            {locked && !view.me.isBirthday && <p className="mt-2 text-sm text-white/70">The organizer is finishing the bill now.</p>}
           </section>
         )}
 
@@ -289,55 +297,39 @@ export function GuestApp({ view }: { view: GuestView }) {
         {error && <Notice tone="danger">{error}</Notice>}
       </main>
 
-      {/* ---- bottom bar: the bill is always one tap away */}
-      {locked ? (
+      {/* ---- bottom bar: final bill once it exists; until then, just "I'm done" */}
+      {finalBill ? (
         <ActionBar>
           <Button className="flex-1" onClick={() => setBillOpen(true)}>
-            {view.billIsFinal ? "See my final bill" : "See my bill"}
+            {finalBill.isBirthday ? "🎂 See what you had" : <>See my final bill · <span className="money">{formatMoney(BigInt(finalBill.owes), "USD")}</span></>}
           </Button>
         </ActionBar>
-      ) : view.me.done ? (
+      ) : locked ? null : view.me.done ? (
         <ActionBar>
-          <Button variant="secondary" onClick={() => run(() => markDone(view.slug, false))} disabled={pending}>
-            Edit items
-          </Button>
-          <Button className="flex-1" onClick={() => setBillOpen(true)}>
-            {view.me.isBirthday ? "🎂 See my bill" : <>See my bill · <span className="money">{formatMoney(BigInt(bill?.owes ?? "0"), "USD")}</span></>}
+          <Button variant="secondary" className="flex-1" onClick={() => run(() => markDone(view.slug, false))} disabled={pending}>
+            I forgot something: edit my items
           </Button>
         </ActionBar>
       ) : (
         <ActionBar>
-          <button
-            type="button"
-            onClick={() => setBillOpen(true)}
-            className="flex min-w-24 flex-col items-start justify-center rounded-[10px] border border-gray-200 px-3 text-left leading-tight"
-            aria-label="See my bill so far"
-          >
-            <span className="text-xs text-gray-600">My bill</span>
-            <span className="money font-semibold">
-              {view.me.isBirthday ? "🎂 $0" : `≈ ${formatMoney(BigInt(bill?.owes ?? "0"), "USD")}`}
-            </span>
-          </button>
           <Button className="flex-1" onClick={finish} disabled={pending}>
-            {bill && BigInt(bill.grossConsumption) === 0n ? "I didn't order anything" : "I'm done ✓"}
+            {pickedSomething ? "I'm done ✓" : "I didn't order anything"}
           </Button>
         </ActionBar>
       )}
 
       {/* ------------------------------------------------ sheets */}
-      <Sheet open={billOpen} onClose={() => setBillOpen(false)} title={view.billIsFinal ? "Your final bill" : "Your bill so far"}>
-        {bill ? (
+      <Sheet open={billOpen && finalBill !== null} onClose={() => setBillOpen(false)} title="Your final bill">
+        {finalBill && (
           <BillView
-            bill={bill}
+            bill={finalBill}
             currency={view.outing.currency}
-            lineNames={bill.lineNames ?? lineNames}
-            isFinal={view.billIsFinal}
+            lineNames={finalBill.lineNames ?? lineNames}
+            isFinal
             tipPercent={bpToPercent(view.outing.tipRateBp)}
             name={view.me.displayName}
             rate={view.rate}
           />
-        ) : (
-          <p className="text-gray-600">Your bill will appear here.</p>
         )}
         {bill && view.billIsFinal && !bill.isBirthday && (
           <div className="mt-4">
@@ -351,12 +343,6 @@ export function GuestApp({ view }: { view: GuestView }) {
               rate={view.rate}
             />
           </div>
-        )}
-        {!view.billIsFinal && (view.openItems.unclaimedUnits > 0 || view.openItems.pendingShares > 0) && (
-          <p className="mt-3 text-sm text-gray-600">
-            Still open: {view.openItems.unclaimedUnits} unclaimed item{view.openItems.unclaimedUnits === 1 ? "" : "s"}
-            {view.openItems.pendingShares > 0 && `, ${view.openItems.pendingShares} shared item(s) waiting for answers`}.
-          </p>
         )}
       </Sheet>
 
