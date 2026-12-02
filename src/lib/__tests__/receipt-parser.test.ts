@@ -1,0 +1,78 @@
+import { describe, expect, it } from "vitest";
+import { parseReceiptText } from "../receipt-parser";
+
+describe("receipt parser", () => {
+  it("reads a typical USD receipt (plan Example 1)", () => {
+    const r = parseReceiptText(`
+      EM SHERIF
+      Table 12   Guests 5
+      Date: 02/12/2026 21:40
+      2 Grilled Chicken   18.00   36.00
+      3 x Lemonade        5.00    15.00
+      Shisha                      15.00
+      Burger                      14.00
+      Sub Total                   80.00
+      Service 10%                  8.00
+      TOTAL                $      88.00
+      Thank you!
+    `);
+    expect(r.currency).toBe("USD");
+    expect(r.lines).toEqual([
+      { name: "Grilled Chicken", quantity: 2, unitPrice: "18.00", lineTotal: "36.00", flagged: false },
+      { name: "Lemonade", quantity: 3, unitPrice: "5.00", lineTotal: "15.00", flagged: false },
+      { name: "Shisha", quantity: 1, unitPrice: "15.00", lineTotal: "15.00", flagged: false },
+      { name: "Burger", quantity: 1, unitPrice: "14.00", lineTotal: "14.00", flagged: false },
+    ]);
+    expect(r.adjustments).toEqual([{ kind: "service_charge", label: "Service charge", amount: "8.00" }]);
+    expect(r.printedTotal).toBe("88.00");
+  });
+
+  it("reads LBP amounts with thousands separators and Arabic text", () => {
+    const r = parseReceiptText(`
+      مطعم الأرزة
+      1 Mezze Platter        1,350,000
+      2 Arak   450.000   900.000
+      فتوش                     520 000
+      TVA 11%                  385,000
+      الإجمالي  ل.ل        3,155,000
+    `);
+    expect(r.currency).toBe("LBP");
+    expect(r.lines.map((l) => [l.name, l.quantity, l.lineTotal])).toEqual([
+      ["Mezze Platter", 1, "1350000"],
+      ["Arak", 2, "900000"],
+      ["فتوش", 1, "520000"],
+    ]);
+    expect(r.adjustments).toEqual([{ kind: "tax", label: "VAT / tax", amount: "385000" }]);
+    expect(r.printedTotal).toBe("3155000");
+  });
+
+  it("converts Arabic-Indic digits", () => {
+    const r = parseReceiptText("١ Shisha  ١٥٫٠٠\nTotal  ١٥٫٠٠ $");
+    expect(r.lines[0]).toMatchObject({ name: "Shisha", quantity: 1, lineTotal: "15.00" });
+    expect(r.printedTotal).toBe("15.00");
+  });
+
+  it("flags lines where quantity × price doesn't match the total", () => {
+    const r = parseReceiptText("2 Fries  4.00  9.00\nTotal 9.00 $");
+    expect(r.lines[0]).toMatchObject({ quantity: 2, unitPrice: "4.00", lineTotal: "9.00", flagged: true });
+  });
+
+  it("reads trailing quantities and discounts", () => {
+    const r = parseReceiptText("Lemonade x3  15.00\nRemise  -5.00\nTotal 10.00 USD");
+    expect(r.lines[0]).toMatchObject({ name: "Lemonade", quantity: 3, lineTotal: "15.00" });
+    expect(r.adjustments).toEqual([{ kind: "discount", label: "Discount", amount: "5.00" }]);
+  });
+
+  it("ignores a VAT rate with no amount but reports it as skipped", () => {
+    const r = parseReceiptText("Burger 14.00\nVAT 11%\nTotal 14.00 $");
+    expect(r.adjustments).toEqual([]);
+    expect(r.skipped).toContain("VAT 11%");
+  });
+
+  it("keeps junk out of items and reports it", () => {
+    const r = parseReceiptText("Tel: 01 234 567\nCashier: Rami\nInvoice #4821\nCash 100.00\nChange 12.00\nTotal 88.00 $");
+    expect(r.lines).toEqual([]);
+    expect(r.printedTotal).toBe("88.00");
+    expect(r.skipped.length).toBeGreaterThan(0);
+  });
+});

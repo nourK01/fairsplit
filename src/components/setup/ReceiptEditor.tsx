@@ -8,7 +8,9 @@ import { abs, type Currency, formatMoney, parseMoney, toDecimalString } from "@/
 import type { AdjustmentInput, LineInput } from "@/lib/setup-schemas";
 import { confirmRate, confirmReceipt, saveReceipt, unlockReceipt } from "@/server/actions/setup";
 import type { SetupData } from "@/server/setup-data";
+import type { ParsedReceipt } from "@/lib/receipt-parser";
 import { ActionBar, Badge, Button, Card, cx, Field, inputClass, Notice } from "../ui";
+import { ReceiptScanner } from "./ReceiptScanner";
 import { stepHref } from "./steps";
 
 type Category = LineInput["category"];
@@ -24,6 +26,8 @@ interface LineRow {
   totalTouched: boolean;
   currency: Currency;
   isCake: boolean;
+  /** Set by scanning when the row needs a human look. */
+  flagged?: boolean;
 }
 
 interface AdjRow {
@@ -112,6 +116,46 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
   const [mixed, setMixed] = useState(() => data.receipt.lines.some((l) => l.origCurrency !== data.outing.accountingCurrency));
   const [rate, setRate] = useState(data.rate ?? SUGGESTED_LBP_PER_USD);
   const [savedRate, setSavedRate] = useState(data.rate);
+  const [scanNote, setScanNote] = useState<string | null>(null);
+
+  /** Fill the editor from a scan. Replaces the draft rows; nothing is saved until confirmed. */
+  function applyScan(r: ParsedReceipt) {
+    const hadRows = lines.some((l) => l.name.trim() || l.lineTotal.trim());
+    if (hadRows && !window.confirm("Replace the items you've already entered with the scanned ones?")) return;
+    setCurrency(r.currency);
+    setMixed(false);
+    setLines(
+      r.lines.map((l) => ({
+        key: key(),
+        name: l.name,
+        category: "food",
+        quantity: String(l.quantity),
+        unitPrice: l.unitPrice,
+        lineTotal: l.lineTotal,
+        totalTouched: true,
+        currency: r.currency,
+        isCake: false,
+        flagged: l.flagged,
+      })),
+    );
+    setAdjustments(
+      r.adjustments.map((a) => ({
+        key: key(),
+        kind: a.kind,
+        label: KIND_LABEL[a.kind],
+        amount: a.amount,
+        includedInPrices: false,
+        rule: "proportional" as const,
+      })),
+    );
+    if (r.printedTotal) setPrintedTotal(r.printedTotal);
+    const flagged = r.lines.filter((l) => l.flagged).length;
+    setScanNote(
+      `Found ${r.lines.length} item${r.lines.length === 1 ? "" : "s"}${flagged ? `, ${flagged} highlighted to check` : ""}. ` +
+        "Scanning isn't perfect: compare each line with the photo, set categories, and fix anything that's off. " +
+        (r.printedTotal ? "" : "Enter the printed total below. "),
+    );
+  }
 
   const otherCurrency: Currency = currency === "USD" ? "LBP" : "USD";
   const parsedRate = parseRate(rate);
@@ -146,7 +190,7 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
     setLines((rows) =>
       rows.map((r) => {
         if (r.key !== k) return r;
-        const next = { ...r, ...patch };
+        const next = { ...r, ...patch, flagged: false }; // editing a row counts as checking it
         if (!next.totalTouched && ("quantity" in patch || "unitPrice" in patch || "currency" in patch)) {
           next.lineTotal = product(next.quantity, next.unitPrice, next.currency);
         }
@@ -275,9 +319,8 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
 
   return (
     <div className="space-y-6">
-      <Notice>
-        Scanning photos of the receipt arrives in a later update. For now, type the items as printed. It only takes a minute.
-      </Notice>
+      <ReceiptScanner outingId={outingId} onResult={applyScan} />
+      {scanNote && <Notice tone="warning">{scanNote}</Notice>}
 
       <Card className="space-y-3">
         <Field label="Receipt currency" hint="The currency the restaurant total is printed in.">
@@ -344,7 +387,8 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
             l.totalTouched && l.unitPrice.trim() !== "" && product(l.quantity, l.unitPrice, l.currency) !== "" &&
             product(l.quantity, l.unitPrice, l.currency) !== toDecimalString(parseMoney(l.lineTotal, l.currency) ?? -1n, l.currency);
           return (
-            <Card key={l.key} className="space-y-3">
+            <Card key={l.key} className={cx("space-y-3", l.flagged && "border-2 border-warning")}>
+              {l.flagged && <p className="text-sm font-medium text-warning">Check this line against the photo.</p>}
               <div className="flex gap-2">
                 <input
                   aria-label={`Item ${i + 1} name`}
