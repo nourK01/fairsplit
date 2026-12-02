@@ -2,14 +2,14 @@
 
 import { useRouter } from "next/navigation";
 import { useCallback, useEffect, useMemo, useState, useTransition } from "react";
-import { dualText } from "@/lib/dual";
+import { dualText, lbpFor } from "@/lib/dual";
 import { formatMoney } from "@/lib/engine/money";
+import { guessCategory, itemName } from "@/lib/names";
 import { bpToPercent } from "@/lib/setup-schemas";
 import { answerAssignment, answerShare, claim, markDone, proposeShare, withdrawShare } from "@/server/actions/guest";
 import type { GuestView } from "@/server/guest-view";
 import { BillExport } from "../bill/BillExport";
 import { BillView } from "../bill/BillView";
-import { Dual } from "../Dual";
 import { Sheet } from "../Sheet";
 import { useLiveRefresh } from "../useLiveRefresh";
 import { ActionBar, Badge, Button, cx, inputClass, Notice } from "../ui";
@@ -24,6 +24,14 @@ const CATEGORY: Record<Line["category"], string> = {
   dessert: "Dessert",
   other: "Other",
 };
+
+const ICON: Record<Line["category"], string> = { food: "🍽️", drink: "🥤", shisha: "💨", dessert: "🍰", other: "🧾" };
+
+function iconFor(l: Line): string {
+  const c = l.category === "food" ? guessCategory(l.name) : l.category;
+  if (c === "drink" && /\b(coffee|latte|espresso|americano|cappuccino|mocha|macchiato|tea|nescaf[eé])\b|قهوة|شاي/i.test(l.name)) return "☕";
+  return ICON[c];
+}
 
 const key = () => crypto.randomUUID();
 
@@ -105,43 +113,68 @@ export function GuestApp({ view }: { view: GuestView }) {
   }
 
   const bill = view.bill;
+  const first = view.me.displayName.split(" ")[0];
+  const lbpOwed = bill && view.outing.currency === "USD" && BigInt(bill.owes) !== 0n ? lbpFor(BigInt(bill.owes), view.rate) : null;
+
+  /** "I'm done": save it, then show the bill right away. */
+  function finish() {
+    setError(null);
+    start(async () => {
+      const res = await markDone(view.slug, true);
+      if (!res.ok) return setError(res.error);
+      setBillOpen(true);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      router.refresh();
+    });
+  }
 
   return (
     <div className="flex-1 pb-28">
       {/* ------------------------------------------------ header */}
       <header className="sticky top-0 z-20 border-b border-gray-200 bg-white/95 backdrop-blur">
-        <div className="mx-auto flex w-full max-w-md items-center justify-between gap-3 px-4 py-3">
-          <div className="min-w-0">
-            <p className="truncate font-semibold">🎂 {view.outing.title}</p>
-            <p className="truncate text-sm text-gray-600">Hi {view.me.displayName.split(" ")[0]}</p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setBillOpen(true)}
-            className="shrink-0 rounded-full bg-navy-900 px-4 py-2 text-sm font-medium text-white"
-          >
-            {view.me.isBirthday ? (
-              "🎂 My bill"
-            ) : (
-              <span className="flex items-center gap-2">
-                <span>My bill{view.billIsFinal ? "" : " ≈"}</span>
-                {bill ? <Dual stacked usd={bill.owes} rate={view.rate} className="[&_span]:text-white" /> : "—"}
-              </span>
-            )}
-          </button>
+        <div className="mx-auto w-full max-w-md px-4 py-3">
+          <p className="truncate text-lg font-semibold">🎂 {view.outing.title}</p>
+          <p className="truncate text-sm text-gray-600">
+            Hi {first}
+            {view.outing.placeName && ` · ${view.outing.placeName}`}
+          </p>
         </div>
       </header>
 
       <main className="mx-auto w-full max-w-md space-y-4 px-4 pt-4">
         {offline && <Notice tone="warning">You&apos;re offline. Numbers may be out of date.</Notice>}
-        {locked ? (
-          <Notice tone="success">
-            {view.billIsFinal ? "The bill is final. " : "The organizer has locked the bill. "}
-            <button type="button" className="font-medium underline" onClick={() => setBillOpen(true)}>
-              See your {view.billIsFinal ? "final " : ""}bill
-            </button>
-          </Notice>
-        ) : (
+
+        {/* ---- the big "here's what you owe" card once you're done or the bill is final */}
+        {(view.me.done || locked) && bill && (
+          <section className="rounded-[16px] bg-navy-900 p-5 text-white" aria-label="Your bill">
+            <p className="text-sm font-medium text-white/80">
+              {view.me.isBirthday
+                ? "🎂 It's your birthday"
+                : view.billIsFinal
+                  ? "✓ Your final bill is ready"
+                  : locked
+                    ? "The organizer is finishing the bill"
+                    : `✓ You're all set, ${first}`}
+            </p>
+            {view.me.isBirthday ? (
+              <p className="mt-2 text-2xl font-bold">You don&apos;t pay anything tonight</p>
+            ) : (
+              <div className="money mt-2">
+                <p className="text-sm text-white/80">{view.billIsFinal ? "You owe" : "You owe about"}</p>
+                <p className="text-4xl font-bold tracking-tight">{formatMoney(BigInt(bill.owes), "USD")}</p>
+                {lbpOwed !== null && <p className="text-white/80">≈ {formatMoney(lbpOwed, "LBP")}</p>}
+              </div>
+            )}
+            <Button variant="secondary" className="mt-4 w-full border-0" onClick={() => setBillOpen(true)}>
+              {view.billIsFinal ? "See my final bill" : "See my bill"}
+            </Button>
+            {!view.billIsFinal && !locked && (
+              <p className="mt-3 text-center text-xs text-white/70">It may change a little until the organizer finalizes it.</p>
+            )}
+          </section>
+        )}
+
+        {!locked && !view.me.done && (
           <p className="text-gray-600">
             Tap <strong>+</strong> for what you had. Use <strong>Share</strong> for things you split with others.
           </p>
@@ -207,16 +240,26 @@ export function GuestApp({ view }: { view: GuestView }) {
             const available = l.available - delta;
             const lineShares = view.shares.filter((s) => s.lineId === l.id);
             return (
-              <li key={l.id} className="rounded-[12px] border border-gray-200 bg-white p-4">
+              <li
+                key={l.id}
+                className={cx(
+                  "rounded-[14px] border bg-white p-4 transition-colors",
+                  mine > 0 ? "border-navy-900 bg-blue-50/60 ring-1 ring-navy-900" : "border-gray-200",
+                )}
+              >
                 <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-medium" dir="auto">{l.name}</p>
-                    <p className="text-sm text-gray-600">
-                      <span className="money">{eachPrice(l, fmt)}</span> ·{" "}
-                      <span aria-live="polite" className={cx(available === 0 && "text-warning")}>
+                  <div className="flex min-w-0 gap-3">
+                    <span aria-hidden className="mt-0.5 grid size-10 shrink-0 place-items-center rounded-full bg-gray-50 text-xl">
+                      {iconFor(l)}
+                    </span>
+                    <div className="min-w-0">
+                      <p className="font-semibold leading-snug" dir="auto">{itemName(l.name)}</p>
+                      <p className="money mt-0.5 text-sm text-navy-700">{eachPrice(l, fmt)}</p>
+                      <p aria-live="polite" className={cx("text-xs", available === 0 ? "text-warning" : "text-gray-600")}>
+                        {mine > 0 && <span className="font-semibold text-navy-900">You: {mine} · </span>}
                         {available === 0 ? "none left" : `${available} of ${l.quantity} left`}
-                      </span>
-                    </p>
+                      </p>
+                    </div>
                   </div>
                   {!locked && (
                     <div className="flex shrink-0 items-center gap-1" aria-label={`${l.name}: you have ${mine}`}>
@@ -246,17 +289,38 @@ export function GuestApp({ view }: { view: GuestView }) {
         {error && <Notice tone="danger">{error}</Notice>}
       </main>
 
-      {!locked && (
+      {/* ---- bottom bar: the bill is always one tap away */}
+      {locked ? (
         <ActionBar>
-          {view.me.done ? (
-            <Button variant="secondary" className="flex-1" onClick={() => run(() => markDone(view.slug, false))}>
-              ✓ Done · tap to keep editing
-            </Button>
-          ) : (
-            <Button className="flex-1" onClick={() => run(() => markDone(view.slug, true))} disabled={pending}>
-              {bill && BigInt(bill.grossConsumption) === 0n ? "I didn't order anything" : "I'm done ✓"}
-            </Button>
-          )}
+          <Button className="flex-1" onClick={() => setBillOpen(true)}>
+            {view.billIsFinal ? "See my final bill" : "See my bill"}
+          </Button>
+        </ActionBar>
+      ) : view.me.done ? (
+        <ActionBar>
+          <Button variant="secondary" onClick={() => run(() => markDone(view.slug, false))} disabled={pending}>
+            Edit items
+          </Button>
+          <Button className="flex-1" onClick={() => setBillOpen(true)}>
+            {view.me.isBirthday ? "🎂 See my bill" : <>See my bill · <span className="money">{formatMoney(BigInt(bill?.owes ?? "0"), "USD")}</span></>}
+          </Button>
+        </ActionBar>
+      ) : (
+        <ActionBar>
+          <button
+            type="button"
+            onClick={() => setBillOpen(true)}
+            className="flex min-w-24 flex-col items-start justify-center rounded-[10px] border border-gray-200 px-3 text-left leading-tight"
+            aria-label="See my bill so far"
+          >
+            <span className="text-xs text-gray-600">My bill</span>
+            <span className="money font-semibold">
+              {view.me.isBirthday ? "🎂 $0" : `≈ ${formatMoney(BigInt(bill?.owes ?? "0"), "USD")}`}
+            </span>
+          </button>
+          <Button className="flex-1" onClick={finish} disabled={pending}>
+            {bill && BigInt(bill.grossConsumption) === 0n ? "I didn't order anything" : "I'm done ✓"}
+          </Button>
         </ActionBar>
       )}
 

@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import { useCallback, useMemo, useState, useTransition } from "react";
 import { dualText } from "@/lib/dual";
 import { formatMoney, toDecimalString } from "@/lib/engine/money";
+import { itemName } from "@/lib/names";
 import {
   addPerson,
   assignItem,
@@ -230,7 +231,7 @@ export function DashboardApp({ data, guestLink }: { data: Dashboard; guestLink: 
           data.lines.filter((l) => !l.isCake).map((l) => (
             <Card key={l.id} className="space-y-2">
               <div className="flex items-baseline justify-between gap-3">
-                <p className="font-medium" dir="auto">{l.name} × {l.quantity}</p>
+                <p className="font-medium" dir="auto">{itemName(l.name)} × {l.quantity}</p>
                 <span className="money text-sm text-gray-600">{fmt(l.lineTotalMinor)}</span>
               </div>
               {l.allocations.map((a) => (

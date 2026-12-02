@@ -8,6 +8,7 @@ import { abs, type Currency, formatMoney, parseMoney, toDecimalString } from "@/
 import type { AdjustmentInput, LineInput } from "@/lib/setup-schemas";
 import { confirmRate, confirmReceipt, saveReceipt, unlockReceipt } from "@/server/actions/setup";
 import type { SetupData } from "@/server/setup-data";
+import { guessCategory, itemName } from "@/lib/names";
 import type { ParsedReceipt } from "@/lib/receipt-parser";
 import { ActionBar, Badge, Button, Card, cx, Field, inputClass, Notice } from "../ui";
 import { ReceiptScanner } from "./ReceiptScanner";
@@ -146,8 +147,8 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
     setLines(
       r.lines.map((l) => ({
         key: key(),
-        name: l.name,
-        category: "food",
+        name: itemName(l.name),
+        category: guessCategory(l.name),
         quantity: String(l.quantity),
         unitPrice: l.unitPrice,
         lineTotal: l.lineTotal,
@@ -537,8 +538,9 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
         )}
       </section>
 
-      <section className="space-y-3" aria-label="Taxes, service and discounts">
-        <h2 className="font-semibold">Taxes, service charge & discounts</h2>
+      <section className="space-y-3" aria-label="Service charge and discounts">
+        <h2 className="font-semibold">Service charge & discounts</h2>
+        <p className="text-sm text-gray-600">VAT is already included in the item prices, so it isn&apos;t added here.</p>
         {adjustments.map((a) => (
           <Card key={a.key} className="space-y-3">
             <div className="flex gap-2">
@@ -551,7 +553,7 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
                   setAdj(a.key, { kind, label: KIND_LABEL[kind], includedInPrices: kind === "tax" || kind === "service_charge" ? a.includedInPrices : false });
                 }}
               >
-                {Object.entries(KIND_LABEL).map(([v, label]) => (
+                {Object.entries(KIND_LABEL).filter(([v]) => v !== "tax" || a.kind === "tax").map(([v, label]) => (
                   <option key={v} value={v}>{label}</option>
                 ))}
               </select>
@@ -584,9 +586,9 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
         <Button
           variant="secondary"
           className="w-full"
-          onClick={() => setAdjustments((rows) => [...rows, { key: key(), kind: "tax", label: KIND_LABEL.tax, amount: "", includedInPrices: false, rule: "proportional" }])}
+          onClick={() => setAdjustments((rows) => [...rows, { key: key(), kind: "service_charge", label: KIND_LABEL.service_charge, amount: "", includedInPrices: false, rule: "proportional" }])}
         >
-          + Add tax, service charge or discount
+          + Add service charge or discount
         </Button>
       </section>
 

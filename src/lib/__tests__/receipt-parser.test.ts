@@ -78,7 +78,7 @@ describe("receipt parser", () => {
       ["Arak", 2, "900000"],
       ["فتوش", 1, "520000"],
     ]);
-    expect(r.adjustments).toEqual([{ kind: "tax", label: "VAT / tax", amount: "385000" }]);
+    expect(r.adjustments).toEqual([]); // VAT is already in Lebanese prices, never added
     expect(r.printedTotal).toBe("3155000");
   });
 

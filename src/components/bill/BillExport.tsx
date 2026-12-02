@@ -3,6 +3,7 @@
 import { useState } from "react";
 import { dualText, lbpFor } from "@/lib/dual";
 import { type Currency, formatMoney } from "@/lib/engine/money";
+import { itemName } from "@/lib/names";
 import type { BillData } from "@/server/state";
 import { Button } from "../ui";
 
@@ -25,13 +26,13 @@ function lines(p: Props): [string, string][] {
   const m = (s: string) => money(p, s);
   const rows: [string, string][] = [];
   for (const i of bill.items) {
-    rows.push([`${lineNames[i.lineId] ?? "Item"} × ${i.units}${i.sharedWith > 1 ? ` (shared by ${i.sharedWith})` : ""}`, m(i.amount)]);
+    rows.push([`${itemName(lineNames[i.lineId] ?? "Item")} × ${i.units}${i.sharedWith > 1 ? ` (shared by ${i.sharedWith})` : ""}`, m(i.amount)]);
   }
   rows.push(["—", ""]);
   rows.push(["Your items", m(bill.grossConsumption)]);
   if (BigInt(bill.discount) !== 0n) rows.push(["Discounts", m(bill.discount)]);
-  rows.push(["Taxes & service", m(bill.chargesTotal)]);
-  rows.push([`Extra tip (${tipPercent}%)`, m(bill.tip)]);
+  if (BigInt(bill.chargesTotal) !== 0n) rows.push(["Service charge", m(bill.chargesTotal)]);
+  rows.push([`Tip (${tipPercent}%)`, m(bill.tip)]);
   if (bill.isContributor) {
     rows.push(["Share of the birthday dinner", m(bill.birthdayShare)]);
     rows.push(["Share of the cake", m(bill.cakeShare)]);

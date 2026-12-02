@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { displayName, nameKey, parseNameList } from "@/lib/names";
+import { displayName, guessCategory, itemName, nameKey, parseNameList } from "@/lib/names";
 import { bpToPercent, percentToBp } from "@/lib/setup-schemas";
 import {
   generateRecoveryCode,
@@ -95,5 +95,23 @@ describe("tip percentages", () => {
     expect(bpToPercent(1000)).toBe("10");
     expect(bpToPercent(1250)).toBe("12.5");
     expect(bpToPercent(1205)).toBe("12.05");
+  });
+});
+
+describe("receipt item names", () => {
+  it("turns scanned capitals into normal words, leaves others alone", () => {
+    expect(itemName("SPANISH LATTE REGULA")).toBe("Spanish Latte Regula");
+    expect(itemName("Skimmed Milk (1BOX=1")).toBe("Skimmed Milk (1BOX=1");
+    expect(itemName("فتوش")).toBe("فتوش");
+  });
+
+  it("guesses categories by whole words", () => {
+    expect(guessCategory("SPANISH LATTE REGULA")).toBe("drink");
+    expect(guessCategory("Americano Regular")).toBe("drink");
+    expect(guessCategory("Grilled Steak")).toBe("food"); // not "tea"
+    expect(guessCategory("Original Burger")).toBe("food"); // not "gin"
+    expect(guessCategory("Shisha Lemon Mint")).toBe("shisha");
+    expect(guessCategory("Chocolate Cake")).toBe("dessert");
+    expect(guessCategory("عصير برتقال")).toBe("drink");
   });
 });

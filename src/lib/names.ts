@@ -48,3 +48,31 @@ export function parseNameList(text: string): { first: string; last: string }[] {
       return { first, last: rest.join(" ") };
     });
 }
+
+/**
+ * Receipt item names as people say them: "SPANISH LATTE REGULA" (as scanned)
+ * → "Spanish Latte Regula". Mixed-case and Arabic names are left alone.
+ */
+export function itemName(s: string): string {
+  return s === s.toUpperCase() && /[A-Z]{3}/.test(s)
+    ? s.toLowerCase().replace(/(^|[\s(/-])(\p{L})/gu, (_m, p: string, c: string) => p + c.toUpperCase())
+    : s;
+}
+
+/** Best guess of an item's category from its name (scanned receipts have none). */
+export function guessCategory(name: string): "food" | "drink" | "shisha" | "dessert" | "other" {
+  const n = name.toLowerCase();
+  // English words match whole words only ("tea" must not match "steak"); Arabic by substring.
+  const has = (words: string, arabic: string) => new RegExp(`\\b(${words})\\b`).test(n) || new RegExp(arabic).test(n);
+  if (has("shisha|argil+eh|arguil+eh|nargil[a-z]*|narguil[a-z]*|hookah", "أرجيلة|اركيلة|نرجيلة")) return "shisha";
+  if (has("cakes?|desserts?|ice ?cream|gelato|tiramisu|cheesecake|brownies?|crepes?|waffles?|knefeh|kunafa|kanafeh|halaw[a-z]*|sweets?", "كيك|حلو|كنافة"))
+    return "dessert";
+  if (
+    has(
+      "coffee|latte|espresso|americano|cappuccino|mocha|macchiato|flat white|teas?|juices?|lemonade|limonada|water|soda|coke|cola|pepsi|7up|sprite|beers?|almaza|wine|arak|vodka|whisk(e)?y|gin|rum|cocktails?|mojito|smoothie|milkshake|shake|frappe|frappuccino|ayran|laban",
+      "قهوة|شاي|عصير|ليموناضة|بيرة|عرق|مياه",
+    )
+  )
+    return "drink";
+  return "food";
+}

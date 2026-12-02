@@ -190,8 +190,9 @@ export function parseReceiptText(raw: string): ParsedReceipt {
         adjustments.push({ kind: "service_charge", label: "Service charge", amount: value });
         continue;
       }
-      if (KW.tax.test(line) && !/#/.test(line)) {
-        adjustments.push({ kind: "tax", label: "VAT / tax", amount: value });
+      if (KW.tax.test(line)) {
+        // In Lebanon VAT/TVA is already inside the item prices: never add it again.
+        skipped.push(line);
         continue;
       }
       if (KW.tip.test(line)) {
