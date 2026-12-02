@@ -117,6 +117,8 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
   const [rate, setRate] = useState(data.rate ?? SUGGESTED_LBP_PER_USD);
   const [savedRate, setSavedRate] = useState(data.rate);
   const [scanNote, setScanNote] = useState<string | null>(null);
+  // Photo-first: a fresh receipt starts with just the camera button.
+  const [photoFirst, setPhotoFirst] = useState(() => data.receipt.lines.length === 0);
 
   /** Fill the editor from a scan. Replaces the draft rows; nothing is saved until confirmed. */
   function applyScan(r: ParsedReceipt) {
@@ -152,9 +154,10 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
     const flagged = r.lines.filter((l) => l.flagged).length;
     setScanNote(
       `Found ${r.lines.length} item${r.lines.length === 1 ? "" : "s"}${flagged ? `, ${flagged} highlighted to check` : ""}. ` +
-        "Scanning isn't perfect: compare each line with the photo, set categories, and fix anything that's off. " +
-        (r.printedTotal ? "" : "Enter the printed total below. "),
+        "Glance over them against the photo, then tap Confirm receipt. " +
+        (r.printedTotal ? "" : "Enter the printed total at the bottom first. "),
     );
+    setPhotoFirst(false);
   }
 
   const otherCurrency: Currency = currency === "USD" ? "LBP" : "USD";
@@ -317,10 +320,30 @@ export function ReceiptEditor({ data }: { data: SetupData }) {
           ? { tone: "success" as const, text: `✓ Matches the printed total of ${formatMoney(check.printed, currency)}` }
           : { tone: "warning" as const, text: `Off by ${formatMoney(abs(check.diff!), currency)} — your entries add up to ${formatMoney(check.computed, currency)}` };
 
+  const scanner = <ReceiptScanner outingId={outingId} onResult={applyScan} prominent={photoFirst} />;
+
+  if (photoFirst) {
+    return (
+      <div className="space-y-4">
+        {/* same child position as the review layout, so the scanner (and its photo preview) is kept */}
+        {null}
+        {scanner}
+        <button type="button" className="w-full py-3 text-center text-sm font-medium text-blue-600" onClick={() => setPhotoFirst(false)}>
+          No photo? Type the items instead
+        </button>
+        <ActionBar>
+          <Button variant="secondary" className="flex-1" onClick={() => router.push(stepHref(outingId, "people"))}>
+            Back
+          </Button>
+        </ActionBar>
+      </div>
+    );
+  }
+
   return (
     <div className="space-y-6">
-      <ReceiptScanner outingId={outingId} onResult={applyScan} />
-      {scanNote && <Notice tone="warning">{scanNote}</Notice>}
+      {scanNote && <Notice tone={check.diff === 0n && !check.incomplete ? "success" : "warning"}>{check.diff === 0n && !check.incomplete ? `✓ ${scanNote}` : scanNote}</Notice>}
+      {scanner}
 
       <Card className="space-y-3">
         <Field label="Receipt currency" hint="The currency the restaurant total is printed in.">

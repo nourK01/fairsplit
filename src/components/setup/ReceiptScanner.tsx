@@ -39,8 +39,17 @@ async function readOnPhone(image: Blob, onProgress: (p: number) => void): Promis
   }
 }
 
-export function ReceiptScanner({ outingId, onResult }: { outingId: string; onResult: (r: ParsedReceipt) => void }) {
+export function ReceiptScanner({
+  outingId,
+  onResult,
+  prominent = false,
+}: {
+  outingId: string;
+  onResult: (r: ParsedReceipt) => void;
+  prominent?: boolean;
+}) {
   const input = useRef<HTMLInputElement>(null);
+  const library = useRef<HTMLInputElement>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [photo, setPhoto] = useState<string | null>(null);
@@ -89,27 +98,41 @@ export function ReceiptScanner({ outingId, onResult }: { outingId: string; onRes
     }
   }
 
+  const onPick = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const f = e.target.files?.[0];
+    e.target.value = "";
+    if (f) void handle(f);
+  };
+
   return (
-    <Card className="space-y-3">
-      <div>
-        <h2 className="font-semibold">📷 Scan the receipt</h2>
-        <p className="text-sm text-gray-600">Lay it flat in good light. We fill in the items, then you check them.</p>
-      </div>
-      <input
-        ref={input}
-        type="file"
-        accept="image/*"
-        capture="environment"
-        className="hidden"
-        onChange={(e) => {
-          const f = e.target.files?.[0];
-          e.target.value = "";
-          if (f) void handle(f);
-        }}
-      />
-      <Button className="w-full" disabled={busy} onClick={() => input.current?.click()}>
-        {busy ? status : photo ? "Scan another photo" : "Take or choose a photo"}
+    <Card className={prominent ? "space-y-4 border-2 border-navy-900 p-5" : "space-y-3"}>
+      {prominent ? (
+        <div className="space-y-2 text-center">
+          <p className="text-5xl" aria-hidden>🧾</p>
+          <h2 className="text-xl font-semibold">Take a photo of the receipt</h2>
+          <p className="text-gray-600">We read the items, prices and total for you. You just check them and confirm.</p>
+        </div>
+      ) : (
+        <div>
+          <h2 className="font-semibold">📷 Scan the receipt</h2>
+          <p className="text-sm text-gray-600">Lay it flat in good light. We fill in the items, then you check them.</p>
+        </div>
+      )}
+      {/* camera opens directly */}
+      <input ref={input} type="file" accept="image/*" capture="environment" className="hidden" onChange={onPick} />
+      {/* photo library / files */}
+      <input ref={library} type="file" accept="image/*" className="hidden" onChange={onPick} />
+      <Button className={prominent ? "h-14 w-full text-lg" : "w-full"} disabled={busy} onClick={() => input.current?.click()}>
+        {busy ? status : photo ? "📷 Scan another photo" : "📷 Take a photo"}
       </Button>
+      {!busy && (
+        <Button variant="secondary" className="w-full" onClick={() => library.current?.click()}>
+          Choose from photos
+        </Button>
+      )}
+      {prominent && !busy && (
+        <p className="text-center text-sm text-gray-600">Tip: lay it flat, in good light, with the whole receipt in the picture.</p>
+      )}
       {photo && !busy && (
         <>
           <button type="button" className="text-sm font-medium text-blue-600" onClick={() => setShowPhoto((v) => !v)} aria-expanded={showPhoto}>
