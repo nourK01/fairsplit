@@ -43,3 +43,6 @@ next-env.d.ts
 
 # local editor/agent config
 .claude/
+
+# Tesseract language data downloaded by local OCR runs
+*.traineddata
